@@ -6,8 +6,6 @@
   <img src="assets/title-wordart.svg" alt="I Spy with My LLM Eye — Inferring Agent-Based Model Rules through Iterative Observation and Statistical Feedback" width="900" />
 </p>
 
-<p align="center"><em>Observe the world. Question its behavior. Discover the rules.</em></p>
-
 ---
 
 ## The vision
@@ -88,6 +86,3 @@ This repository is intended as a research workspace for the design, experiments,
 
 The methodology and claims will be refined through experimentation. Until supported by results, autonomous rule discovery remains a **research hypothesis**, not an established capability.
 
----
-
-<p align="center"><em>Sometimes the most interesting agent is the one that never enters the simulation.</em></p>
