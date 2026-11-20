@@ -1,0 +1,14 @@
+[project]
+name = "i-spy-boids-pilot"
+version = "0.1.0"
+description = "Boids external Silent Listener pilot using Mesa and offline vLLM"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mesa>=3.0,<4.0",
+    "numpy>=1.26,<3.0",
+    "pydantic>=2.7,<3.0",
+    "vllm>=0.20,<1.0",
+]
+
+[tool.uv]
+package = false

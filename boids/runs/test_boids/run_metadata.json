@@ -1,0 +1,10 @@
+{
+  "created_utc": "2026-11-20T11:54:29.846067+00:00",
+  "llm_model": null,
+  "mode": "simulation_only",
+  "planned_steps": 4,
+  "planned_snapshots": 5,
+  "all_agents_per_step": true,
+  "numerical_rounding_decimals": 4,
+  "statistical_validation": "not_in_this_pilot"
+}

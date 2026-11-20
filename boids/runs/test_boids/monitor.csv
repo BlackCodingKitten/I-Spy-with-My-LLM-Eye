@@ -1,0 +1,6 @@
+step,agent_count,mean_neighbors,global_alignment,input_tokens,output_tokens,latency_seconds,rule_count,status
+0,10,2.0,0.3131,,,,,snapshot_saved
+1,10,2.2,0.3446,,,,,snapshot_saved
+2,10,2.8,0.3817,,,,,snapshot_saved
+3,10,2.2,0.4363,,,,,snapshot_saved
+4,10,2.2,0.4504,,,,,snapshot_saved
