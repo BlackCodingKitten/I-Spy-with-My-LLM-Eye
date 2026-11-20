@@ -30,7 +30,7 @@ def run(args: argparse.Namespace) -> Path:
     )
     out = Path(args.output_dir)
     if out.exists() and any(out.iterdir()):
-        raise FileExistsError(f'{out} is not empty: choose a new output directory')
+         raise FileExistsError(f'{out} is not empty: choose a new output directory')
     out.mkdir(parents=True, exist_ok=True)
 
     model = BoidsModel(parameters)
@@ -61,7 +61,7 @@ def run(args: argparse.Namespace) -> Path:
 
     monitor_path = out / 'monitor.csv'
     monitor_fields = ['step', 'agent_count', 'mean_neighbors', 'global_alignment',
-                      'input_tokens', 'output_tokens', 'latency_seconds', 'rule_count', 'status']
+                      'input_tokens', 'output_tokens', 'latency_seconds', 'finish_reason', 'rule_count', 'status']
     with monitor_path.open('w', newline='', encoding='utf-8') as monitor_file:
         writer = csv.DictWriter(monitor_file, fieldnames=monitor_fields)
         writer.writeheader()
@@ -79,7 +79,7 @@ def run(args: argparse.Namespace) -> Path:
                 'mean_neighbors': metrics['mean_neighbors'],
                 'global_alignment': metrics['global_alignment'],
                 'input_tokens': '', 'output_tokens': '', 'latency_seconds': '',
-                'rule_count': '',
+                'finish_reason': '', 'rule_count': '',
                 'status': 'snapshot_saved',
             }
             if listener is not None:
@@ -87,12 +87,25 @@ def run(args: argparse.Namespace) -> Path:
                     result, raw, usage = listener.observe(snapshot, previous)
                 except Exception as exc:
                     row['status'] = 'inference_error'
-                    append_jsonl(out / 'errors.jsonl', {
+                    error_details = {
                         'step': step, 'error': repr(exc),
                         'traceback': traceback.format_exc(),
-                    })
-                    writer.writerow(row)
+                    }
+                    if listener.last_raw_text is not None:
+                        # Preserve complete OR incomplete generations for diagnostics.
+                        append_jsonl(out / 'raw_generations.jsonl', {
+                            'step': step,
+                            'status': 'validation_error',
+                            'raw': listener.last_raw_text,
+                            'usage': listener.last_usage,
+                        })
+                        error_details['usage'] = listener.last_usage
+                        if listener.last_usage:
+                            row.update(listener.last_usage)
+                    append_jsonl(out / 'errors.jsonl', error_details)
+                    writer.writerow({key: row.get(key, '') for key in monitor_fields})
                     monitor_file.flush()
+                    print(f'Step {step}: {exc}', flush=True)
                     raise
                 previous = result
                 record = {'step': step, **result.model_dump(), 'usage': usage}
@@ -121,7 +134,7 @@ def main() -> None:
     parser.add_argument('--speed', type=float, default=2.0)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--max-model-len', type=int, default=4096)
-    parser.add_argument('--max-output-tokens', type=int, default=640)
+    parser.add_argument('--max-output-tokens', type=int, default=1024)
     parser.add_argument('--gpu-memory-utilization', type=float, default=0.78)
     parser.add_argument('--output-dir', default='runs/boids_qwen_pilot')
     parser.add_argument('--simulate-only', action='store_true',
