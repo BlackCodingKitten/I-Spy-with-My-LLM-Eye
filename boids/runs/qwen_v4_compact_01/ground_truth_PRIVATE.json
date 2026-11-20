@@ -1,0 +1,13 @@
+{
+  "population_size": 10,
+  "width": 40.0,
+  "height": 40.0,
+  "speed": 2.0,
+  "vision": 10.0,
+  "separation": 1.0,
+  "cohere": 0.03,
+  "separate": 0.015,
+  "match": 0.05,
+  "seed": 42,
+  "update_order": "random_sequential"
+}

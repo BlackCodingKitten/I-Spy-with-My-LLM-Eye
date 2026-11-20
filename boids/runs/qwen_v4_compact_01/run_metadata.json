@@ -1,0 +1,17 @@
+{
+  "created_utc": "2026-11-20T16:38:59.174884+00:00",
+  "llm_model": "Qwen/Qwen3.5-0.8B",
+  "mode": "vllm_offline",
+  "planned_steps": 1,
+  "planned_snapshots": 2,
+  "all_agents_per_step": true,
+  "numerical_rounding_decimals": 4,
+  "statistical_validation": "not_in_this_pilot",
+  "thinking": false,
+  "reasoning_tokens": 256,
+  "max_model_len": 4096,
+  "max_output_tokens": 512,
+  "prompt_format": "compact",
+  "seed": 42,
+  "population_size": 10
+}

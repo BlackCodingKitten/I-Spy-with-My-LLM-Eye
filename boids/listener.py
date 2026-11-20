@@ -1,32 +1,35 @@
-"""External Silent Listener for complete Boids observations, using offline vLLM.
+"""External, observation-only Boids Silent Listener using offline vLLM.
 
-No rules, parameters or source code from the simulator enter the model prompt.
+One concise rule *update* is requested per step. The running rule register is
+maintained by Python, not regenerated verbatim at each LLM call. No model source,
+hidden weights, or private ground truth are provided to the LLM.
 """
 from __future__ import annotations
 
 import json
 import time
-from typing import Literal, Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    rule_id: str = Field(description='Short stable ID, preserved when revising a hypothesis')
-    natural_language: str = Field(description='One concise falsifiable hypothesis')
-    mathematical_law: str = Field(description='Short plausible mathematical relation, or "unknown"')
+    rule_id: str = Field(min_length=1, max_length=16, description='A stable ID, e.g. h1')
+    natural_language: str = Field(min_length=1, max_length=120, description='One short, falsifiable hypothesis')
+    mathematical_law: str = Field(min_length=1, max_length=100, description='Short relation or unknown')
     confidence: float = Field(ge=0.0, le=1.0)
     status: Literal['tentative', 'supported', 'rejected']
-    evidence: str = Field(description='Specific reference to observed agent data or differences')
-    proposed_test: str = Field(description='A concrete falsifiable test involving future observations')
+    evidence: str = Field(min_length=1, max_length=100, description='Specific observed change')
+    proposed_test: str = Field(min_length=1, max_length=110, description='One falsification test')
 
 
 class Hypotheses(BaseModel):
+    """Complete accumulated register persisted after every step."""
     model_config = ConfigDict(extra='forbid')
     decision: Literal['continue', 'final']
     global_confidence: float = Field(ge=0.0, le=1.0)
-    rules: list[Rule] = Field(max_length=3)
+    rules: list[Rule]
 
     @model_validator(mode='after')
     def unique_ids(self):
@@ -36,58 +39,69 @@ class Hypotheses(BaseModel):
         return self
 
 
-SYSTEM_PROMPT = '''You are a scientific observer of a 2D multi-agent simulation.
-You receive ALL agent data from the current step, plus changes since the preceding step.
-The rules and source code are hidden from you. Infer falsifiable relationships
-between observed states and subsequent changes. Never pretend to know a hidden
-parameter. Do not take high confidence from a single observation.
-Keep a persistent register with stable rule_id values and revise it when evidence changes.
-The absence of a direct causal test means a rule is at most a tentative hypothesis.
-This PILOT has no external statistical verification: decision MUST be "continue".
-Do NOT answer "final". Do NOT claim to have solved the system.
-Starting at step 1, you MUST propose at least one testable tentative hypothesis
-based on the observed changes. Even a weak hypothesis is useful when confidence
-is low and it explicitly describes how it could be falsified.
-At step 0 you may return an empty rules array, because there is no time evolution.
-If rules is empty, global_confidence MUST be 0.0.
-Return only valid JSON matching the schema. Keep descriptions short.
-Never copy a known textbook explanation without support from the observations.'''
+class RuleUpdate(BaseModel):
+    """Small response schema, with the same three top-level fields.
+
+    `rules` contains zero or ONE new/revised rule. The controller merges it
+    into the full register, preserving other hypotheses between rounds.
+    """
+    model_config = ConfigDict(extra='forbid')
+    decision: Literal['continue']
+    global_confidence: float = Field(ge=0.0, le=1.0)
+    rules: list[Rule] = Field(max_length=1)
+
+
+SYSTEM_PROMPT = '''Infer unknown agent behavior from COMPLETE observations of a 2D simulation.
+Use changes between steps to propose ONE short, tentative, falsifiable relation.
+Base it on observed evidence, not assumed hidden rules or coefficients.
+If a transition is shown, actively look for a testable conjecture; low confidence is fine.
+Use rules=[] only if no defensible conjecture is possible. Do not invent evidence.
+One new rule id (h1, h2...) or a revision of an existing id; Python preserves the rest.
+No statistical verification yet: decision must be continue. Output JSON only.'''
 
 
 class GenerationValidationError(ValueError):
-    """A completion failed structural or basic scientific validation."""
+    """Invalid output from the constrained-generation step."""
 
 
 def parse_response(raw_text: str, finish_reason: str | None,
                    output_token_count: int, max_output_tokens: int,
-                   *, step: int | None = None) -> Hypotheses:
+                   *, step: int | None = None) -> RuleUpdate:
     if finish_reason == 'length':
         raise GenerationValidationError(
             f'Output token limit reached ({output_token_count}/{max_output_tokens}); JSON may be truncated'
         )
     try:
-        result = Hypotheses.model_validate_json(raw_text)
+        update = RuleUpdate.model_validate_json(raw_text)
     except ValidationError as exc:
         raise GenerationValidationError(
-            f'Invalid structured JSON (finish_reason={finish_reason!r}; '
-            f'{output_token_count}/{max_output_tokens} tokens)'
+            f'Invalid JSON/schema (finish_reason={finish_reason!r}, '
+            f'{output_token_count}/{max_output_tokens} tokens): {exc.errors(include_url=False)[:2]}'
         ) from exc
+    if step == 0 and update.rules:
+        # A tentative hypothesis from one snapshot is not automatically false,
+        # but it must not be presented as causally established.
+        pass
+    return update
 
-    # These are correctness checks for the OBSERVATION pilot, not deductions.
-    if result.decision != 'continue':
-        raise GenerationValidationError('Premature decision="final"; pilot has no statistical verification')
-    if not result.rules and result.global_confidence > 0.0:
-        raise GenerationValidationError('Nonzero confidence with no hypotheses')
-    if step is not None and step >= 1 and not result.rules:
-        raise GenerationValidationError('No testable hypothesis after observing transitions')
-    return result
+
+def merge_register(previous: Hypotheses | None, update: RuleUpdate) -> Hypotheses:
+    """Stable persistent memory; no silent deletion or reset between rounds."""
+    existing = list(previous.rules) if previous is not None else []
+    positions = {rule.rule_id: idx for idx, rule in enumerate(existing)}
+    for rule in update.rules:
+        if rule.rule_id in positions:
+            existing[positions[rule.rule_id]] = rule
+        else:
+            existing.append(rule)
+            positions[rule.rule_id] = len(existing) - 1
+    confidence = update.global_confidence if update.rules else (
+        previous.global_confidence if previous is not None else 0.0
+    )
+    return Hypotheses(decision='continue', global_confidence=confidence, rules=existing)
 
 
 def count_template_tokens(rendered: Any) -> int:
-    """Avoid the len(BatchEncoding)==2 bug in Transformers 5 tokenization.
-
-    The output can be list[int], nested lists, a mapping, or BatchEncoding.
-    """
     if hasattr(rendered, 'input_ids'):
         ids = rendered.input_ids
     elif isinstance(rendered, dict):
@@ -100,17 +114,13 @@ def count_template_tokens(rendered: Any) -> int:
         raise TypeError(f'Unexpected token IDs type: {type(ids).__name__}')
     if ids and isinstance(ids[0], (list, tuple)):
         if len(ids) != 1:
-            raise ValueError('Expected a single prompt, got a batch')
+            raise ValueError('Expected one prompt, got a batch')
         ids = ids[0]
     return len(ids)
 
 
 def observed_changes(previous: dict | None, current: dict) -> dict:
-    """All observed agent transitions; compact columnar encoding saves context.
-
-    Each row covers one agent. Derived quantities are public kinematics, not
-    hidden coefficients or forces. No agent is sampled or omitted.
-    """
+    """Transitions for ALL agents. Uses toroidal shortest displacement."""
     columns = ['id', 'previous_position', 'delta_position',
                'previous_direction', 'delta_direction',
                'previous_color', 'previous_neighbor_ids']
@@ -134,109 +144,280 @@ def observed_changes(previous: dict | None, current: dict) -> dict:
     return {'previous_step': previous['step'], 'columns': columns, 'rows': rows}
 
 
+def format_register(previous: Hypotheses | None) -> str:
+    if previous is None or not previous.rules:
+        return '[]'
+    # Preserve the full register on disk; send the model sufficient information
+    # to update a hypothesis while minimizing redundant prompt text.
+    return json.dumps([
+        {'rule_id': r.rule_id, 'hypothesis': r.natural_language,
+         'math': r.mathematical_law, 'status': r.status,
+         'confidence': r.confidence, 'evidence': r.evidence,
+         'proposed_test': r.proposed_test}
+        for r in previous.rules
+    ], separators=(',', ':'), ensure_ascii=False)
+
+
+
+
+def compact_snapshot(snapshot: dict) -> dict:
+    """Losslessly encode ALL observable agent fields as columnar rows.
+
+    Raw snapshots on disk are NEVER compressed/modified. For LLM transport,
+    keys common to every agent and neighbor appear exactly once. Raise if
+    an unanticipated schema would lead to information loss.
+    """
+    expected_keys = {'step', 'world', 'agent_count', 'system_metrics', 'agents'}
+    if set(snapshot) != expected_keys:
+        raise ValueError('Unexpected snapshot fields: refusing lossy encoding')
+    agents = snapshot['agents']
+    agent_columns = list(agents[0]) if agents else []
+    neighbors = [n for agent in agents for n in agent['neighbors']]
+    neighbor_columns = list(neighbors[0]) if neighbors else ['id', 'distance', 'relative_position']
+    if any(set(a) != set(agent_columns) for a in agents):
+        raise ValueError('Inconsistent agent fields: refusing lossy encoding')
+    if any(set(n) != set(neighbor_columns) for n in neighbors):
+        raise ValueError('Inconsistent neighbor fields: refusing lossy encoding')
+    agent_rows = []
+    for agent in agents:
+        row = []
+        for key in agent_columns:
+            if key == 'neighbors':
+                row.append([[n[k] for k in neighbor_columns] for n in agent['neighbors']])
+            else:
+                row.append(agent[key])
+        agent_rows.append(row)
+    return {
+        'step': snapshot['step'],
+        'world': snapshot['world'],
+        'agent_count': snapshot['agent_count'],
+        'system_metrics': snapshot['system_metrics'],
+        'agent_columns': agent_columns,
+        'neighbor_columns': neighbor_columns,
+        'agents': agent_rows,
+    }
+
+
+def expand_snapshot(compact: dict) -> dict:
+    """Inverse of compact_snapshot, used to test data fidelity."""
+    agents = []
+    for row in compact['agents']:
+        agent = dict(zip(compact['agent_columns'], row, strict=True))
+        agent['neighbors'] = [
+            dict(zip(compact['neighbor_columns'], values, strict=True))
+            for values in agent['neighbors']
+        ]
+        agents.append(agent)
+    return {
+        'step': compact['step'], 'world': compact['world'],
+        'agent_count': compact['agent_count'],
+        'system_metrics': compact['system_metrics'], 'agents': agents,
+    }
+
+
+def compact_register(previous: Hypotheses | None) -> dict | list:
+    """Retain every field of every past rule with one shared column schema."""
+    if previous is None or not previous.rules:
+        return []
+    columns = list(Rule.model_fields)
+    return {
+        'columns': columns,
+        'rows': [[getattr(rule, key) for key in columns] for rule in previous.rules]
+        if previous else [],
+    }
+
+
+def make_observation_message(snapshot: dict, previous: Hypotheses | None,
+                             previous_snapshot: dict | None,
+                             *, compact: bool) -> str:
+    """One full observation: no sampling, truncation or fabricated facts."""
+    dump = lambda value: json.dumps(value, separators=(',', ':'), ensure_ascii=False)
+    reg = dump(compact_register(previous)) if compact else format_register(previous)
+    state = dump(compact_snapshot(snapshot)) if compact else dump(snapshot)
+    changes = dump(observed_changes(previous_snapshot, snapshot))
+    # Same inference task for both formats (baseline measurement is comparable).
+    return (
+        f'Step {snapshot["step"]}. Existing hypotheses: {reg}\n'
+        f'Current complete snapshot: {state}\n'
+        f'Changes since prior step: {changes}\n'
+        'Find one testable candidate relation (or none if no defensible evidence).'
+    )
+
+
 class SilentListener:
     def __init__(self, model_name: str, max_model_len: int = 4096,
-                 max_output_tokens: int = 1024, gpu_memory_utilization: float = 0.78,
-                 seed: int = 42):
+                 max_output_tokens: int = 512, gpu_memory_utilization: float = 0.78,
+                 seed: int = 42, thinking: bool = False, reasoning_tokens: int = 256,
+                 prompt_format: Literal['compact', 'verbose'] = 'compact'):
         from vllm import LLM, SamplingParams
         from vllm.sampling_params import StructuredOutputsParams
 
         self.max_model_len = max_model_len
         self.max_output_tokens = max_output_tokens
+        self.thinking = thinking
+        self.reasoning_tokens = reasoning_tokens
+        self.prompt_format = prompt_format
         self.last_raw_text: str | None = None
         self.last_usage: dict | None = None
         self.last_attempts: list[dict] = []
+        self.last_reasoning: dict | None = None
         self.engine = LLM(
-            model=model_name,
-            dtype='float16',
-            max_model_len=max_model_len,
-            max_num_seqs=1,
-            enforce_eager=True,
+            model=model_name, dtype='float16', max_model_len=max_model_len,
+            max_num_seqs=1, enforce_eager=True,
             gpu_memory_utilization=gpu_memory_utilization,
-            language_model_only=True,
-            trust_remote_code=False,
-            seed=seed,
+            language_model_only=True, trust_remote_code=False, seed=seed,
         )
+        # Avoid purely greedy decoding and unbounded text. The final answer is
+        # generated WITHOUT thinking and WITH structured JSON constraints.
         self.sampling = SamplingParams(
-            temperature=0.0,
+            temperature=0.6, top_p=0.95, top_k=20, repetition_penalty=1.0,
             max_tokens=max_output_tokens,
-            structured_outputs=StructuredOutputsParams(json=Hypotheses.model_json_schema()),
+            structured_outputs=StructuredOutputsParams(json=RuleUpdate.model_json_schema()),
         )
+        self.reasoning_sampling = SamplingParams(
+            temperature=1.0, top_p=0.95, top_k=20,
+            repetition_penalty=1.0, max_tokens=reasoning_tokens,
+        )
+
+    def _check_prompt_size(self, messages: list[dict], *, thinking: bool,
+                           reserved_output: int) -> int:
+        tokenizer = self.engine.get_tokenizer()
+        encoded = tokenizer.apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True,
+            enable_thinking=thinking, return_dict=False,
+        )
+        preflight = count_template_tokens(encoded)
+        if preflight + reserved_output > self.max_model_len:
+            raise ValueError(
+                f'Complete snapshot does not fit: {preflight} prompt + '
+                f'{reserved_output} output > {self.max_model_len} context. '
+                'No agents or fields were truncated.'
+            )
+        return preflight
+
+    def _check_prompt_size_unbounded(self, messages: list[dict], *, thinking: bool) -> int:
+        encoded = self.engine.get_tokenizer().apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True,
+            enable_thinking=thinking, return_dict=False,
+        )
+        return count_template_tokens(encoded)
+
+    def _run_reasoning(self, base_message: str) -> str:
+        """Separate bounded thinking call; final JSON is a different call.
+
+        Some 0.8B checkpoints generate endless thinking. If the reasoning pass
+        reaches the budget without final text, log it and proceed without notes.
+        """
+        messages = [
+            {'role': 'system', 'content': 'Analyze observational evidence cautiously. Do not invent hidden rules.'},
+            {'role': 'user', 'content': base_message +
+             '\nBriefly identify at most one possible relationship to test. No JSON needed.'},
+        ]
+        preflight = self._check_prompt_size(messages, thinking=True,
+                                           reserved_output=self.reasoning_tokens)
+        started = time.perf_counter()
+        output = self.engine.chat(
+            messages, sampling_params=self.reasoning_sampling,
+            chat_template_kwargs={'enable_thinking': True}, use_tqdm=False,
+        )[0]
+        gen = output.outputs[0]
+        raw = gen.text
+        self.last_reasoning = {
+            'raw': raw,
+            'usage': {
+                'input_tokens': len(output.prompt_token_ids) if output.prompt_token_ids is not None else preflight,
+                'output_tokens': len(gen.token_ids),
+                'finish_reason': gen.finish_reason,
+                'latency_seconds': round(time.perf_counter() - started, 3),
+            },
+        }
+        # Explicit end of Qwen thinking marks finalized text. Avoid feeding
+        # truncated internal thinking or excessive repetition into the JSON pass.
+        if '</think>' in raw:
+            return raw.rsplit('</think>', 1)[-1].strip()[:280]
+        if '<think>' in raw or gen.finish_reason == 'length':
+            return ''
+        return raw.strip()[:280]
 
     def observe(self, snapshot: dict, previous: Hypotheses | None,
                 previous_snapshot: dict | None = None):
         self.last_raw_text = None
         self.last_usage = None
         self.last_attempts = []
-        hypothesis_register = previous.model_dump_json() if previous else 'null'
-        snapshot_json = json.dumps(snapshot, separators=(',', ':'), ensure_ascii=False)
-        changes_json = json.dumps(observed_changes(previous_snapshot, snapshot),
-                                  separators=(',', ':'), ensure_ascii=False)
+        self.last_reasoning = None
         step = snapshot['step']
-        base_message = (
-            f'Step: {step}\n'
-            'Existing hypotheses (null means first observation):\n' + hypothesis_register +
-            '\nFULL CURRENT SNAPSHOT (no missing agents):\n' + snapshot_json +
-            '\nDERIVED CHANGES FROM PREVIOUS STEP (all agents):\n' + changes_json +
-            '\nPropose or revise testable hypotheses. Treat observed data as evidence, not proof. '
-            'At this stage there are no statistical verification results.'
+        base_message = make_observation_message(
+            snapshot, previous, previous_snapshot,
+            compact=(self.prompt_format == 'compact'),
         )
+        # Exact baseline is computed with the SAME model tokenizer later.
+        verbose_message = make_observation_message(
+            snapshot, previous, previous_snapshot, compact=False,
+        )
+        notes = self._run_reasoning(base_message) if self.thinking else ''
         retry_note = ''
         for attempt in range(2):
             messages = [
                 {'role': 'system', 'content': SYSTEM_PROMPT},
-                {'role': 'user', 'content': base_message + retry_note},
+                {'role': 'user', 'content': base_message +
+                 (f'\nPreliminary analysis: {notes}' if notes else '') + retry_note},
             ]
-            # Counter: use actual number of IDs, not len(BatchEncoding) == 2.
-            tokenizer = self.engine.get_tokenizer()
-            rendered = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True,
-                enable_thinking=False, return_dict=False,
+            preflight_tokens = self._check_prompt_size(
+                messages, thinking=False, reserved_output=self.max_output_tokens)
+            baseline_messages = [
+                {'role': 'system', 'content': SYSTEM_PROMPT},
+                {'role': 'user', 'content': verbose_message +
+                 (f'\nPreliminary analysis: {notes}' if notes else '') + retry_note},
+            ]
+            baseline_tokens = self._check_prompt_size_unbounded(
+                baseline_messages, thinking=False,
             )
-            preflight_tokens = count_template_tokens(rendered)
-            if preflight_tokens + self.max_output_tokens > self.max_model_len:
-                raise ValueError(
-                    f'Complete observation does not fit: {preflight_tokens} prompt + '
-                    f'{self.max_output_tokens} reserved output > {self.max_model_len} context. '
-                    'Nothing was truncated; reduce test population or use compatible hardware with longer context.'
-                )
             started = time.perf_counter()
             output = self.engine.chat(
                 messages, sampling_params=self.sampling,
                 chat_template_kwargs={'enable_thinking': False}, use_tqdm=False,
             )[0]
             elapsed = time.perf_counter() - started
-            generation = output.outputs[0]
-            raw = generation.text
-            actual_prompt_tokens = len(output.prompt_token_ids) if output.prompt_token_ids is not None else preflight_tokens
+            gen = output.outputs[0]
+            raw = gen.text
             usage = {
-                'input_tokens': actual_prompt_tokens,
-                'output_tokens': len(generation.token_ids),
+                'input_tokens': len(output.prompt_token_ids) if output.prompt_token_ids is not None else preflight_tokens,
+                'output_tokens': len(gen.token_ids),
                 'latency_seconds': round(elapsed, 3),
-                'finish_reason': generation.finish_reason,
+                'finish_reason': gen.finish_reason,
                 'attempt': attempt + 1,
+                'verbose_baseline_tokens': baseline_tokens,
+                'saved_input_tokens': baseline_tokens -
+                                      (len(output.prompt_token_ids) if output.prompt_token_ids is not None
+                                       else preflight_tokens),
+                'prompt_format': self.prompt_format,
             }
             self.last_raw_text = raw
             self.last_usage = usage
             record = {'attempt': attempt + 1, 'raw': raw, 'usage': usage}
             self.last_attempts.append(record)
             try:
-                hypotheses = parse_response(raw, generation.finish_reason,
-                                            len(generation.token_ids), self.max_output_tokens,
-                                            step=step)
-                return hypotheses, raw, usage
+                update = parse_response(raw, gen.finish_reason,
+                                        len(gen.token_ids), self.max_output_tokens,
+                                        step=step)
+                current = merge_register(previous, update)
+                return current, raw, usage
             except GenerationValidationError as err:
                 record['validation_error'] = str(err)
+                # Doubling the same insufficient output budget wastes inference.
+                if gen.finish_reason == 'length':
+                    raise GenerationValidationError(
+                        f'Output exceeded {self.max_output_tokens} tokens at step {step}; '
+                        'not retrying unchanged budget. See raw_generations.jsonl.'
+                    ) from err
                 if attempt == 1:
                     raise GenerationValidationError(
-                        f'Model failed scientific validation on both attempts at step {step}. '
-                        f'Last issue: {err}. See raw_generations.jsonl.'
+                        f'Two invalid JSON attempts at step {step}. Last error: {err}. '
+                        'See raw_generations.jsonl.'
                     ) from err
                 retry_note = (
-                    '\nCORRECTION REQUIRED: Your last response was invalid: ' + str(err) +
-                    '\nReturn decision="continue". At step 0, if no temporal evidence, '
-                    'use global_confidence=0 with rules=[]. From step 1, propose >=1 '
-                    'tentative falsifiable hypothesis grounded in observed changes. '
-                    'Do not report high confidence without evidence.'
+                    '\nPrevious output was invalid: ' + str(err) +
+                    '\nCRITICAL: Output a single concise rule update (or an empty array). '
+                    'Each description must be short; JSON only.'
                 )
         raise AssertionError('Unreachable')

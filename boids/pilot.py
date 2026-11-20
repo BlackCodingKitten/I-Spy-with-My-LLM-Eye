@@ -42,6 +42,13 @@ def run(args: argparse.Namespace) -> Path:
         'all_agents_per_step': True,
         'numerical_rounding_decimals': 4,
         'statistical_validation': 'not_in_this_pilot',
+        'thinking': getattr(args, 'thinking', False),
+        'reasoning_tokens': getattr(args, 'reasoning_tokens', 256),
+        'max_model_len': args.max_model_len,
+        'max_output_tokens': args.max_output_tokens,
+        'prompt_format': args.prompt_format,
+        'seed': args.seed,
+        'population_size': args.agents,
     })
 
     listener = None
@@ -52,12 +59,16 @@ def run(args: argparse.Namespace) -> Path:
             model_name=args.model, max_model_len=args.max_model_len,
             max_output_tokens=args.max_output_tokens,
             gpu_memory_utilization=args.gpu_memory_utilization, seed=args.seed,
+            thinking=getattr(args, 'thinking', False),
+            reasoning_tokens=getattr(args, 'reasoning_tokens', 256),
+            prompt_format=args.prompt_format,
         )
 
     previous_snapshot = None
     monitor_fields = ['step', 'agent_count', 'mean_neighbors', 'global_alignment',
                       'input_tokens', 'output_tokens', 'latency_seconds',
-                      'finish_reason', 'attempt', 'rule_count', 'status']
+                      'finish_reason', 'attempt', 'verbose_baseline_tokens',
+                      'saved_input_tokens', 'prompt_format', 'rule_count', 'status']
     with (out / 'monitor.csv').open('w', newline='', encoding='utf-8') as monitor_file:
         writer = csv.DictWriter(monitor_file, fieldnames=monitor_fields)
         writer.writeheader()
@@ -89,6 +100,9 @@ def run(args: argparse.Namespace) -> Path:
                         append_jsonl(out / 'raw_generations.jsonl', {'step': step, **attempt})
                     if listener.last_usage:
                         row.update(listener.last_usage)
+                    if listener.last_reasoning is not None:
+                        append_jsonl(out / 'reasoning_generations.jsonl',
+                                     {'step': step, **listener.last_reasoning})
                     writer.writerow({key: row.get(key, '') for key in monitor_fields})
                     monitor_file.flush()
                     print(f'Step {step}: {exc}', flush=True)
@@ -99,15 +113,26 @@ def run(args: argparse.Namespace) -> Path:
                 write_json(out / 'hypotheses_current.json', result.model_dump())
                 for attempt in listener.last_attempts:
                     append_jsonl(out / 'raw_generations.jsonl', {'step': step, **attempt})
+                if listener.last_reasoning is not None:
+                    append_jsonl(out / 'reasoning_generations.jsonl',
+                                 {'step': step, **listener.last_reasoning})
                 row.update(usage)
                 row['rule_count'] = len(result.rules)
                 row['status'] = result.decision
             writer.writerow({key: row.get(key, '') for key in monitor_fields})
             monitor_file.flush()
             previous_snapshot = snapshot
+            token_status = (
+                f", input_tokens={row['input_tokens']}, "
+                f"verbose_baseline={row['verbose_baseline_tokens']}, "
+                f"saved={row['saved_input_tokens']}, "
+                f"output_tokens={row['output_tokens']}"
+                if row['input_tokens'] != '' else ''
+            )
             print(f"Step {step}/{args.steps}: {args.agents} agents, "
                   f"mean_neighbors={metrics['mean_neighbors']}, "
-                  f"rules={row['rule_count']}, status={row['status']}", flush=True)
+                  f"rules={row['rule_count']}, status={row['status']}"
+                  f"{token_status}", flush=True)
     return out
 
 
@@ -121,9 +146,14 @@ def main() -> None:
     parser.add_argument('--speed', type=float, default=2.0)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--max-model-len', type=int, default=4096)
-    parser.add_argument('--max-output-tokens', type=int, default=1024)
+    parser.add_argument('--max-output-tokens', type=int, default=512)
+    parser.add_argument('--prompt-format', choices=('compact', 'verbose'), default='compact',
+                        help='Lossless compact agent tables (default) or original verbose JSON')
+    parser.add_argument('--thinking', action='store_true',
+                        help='Run a separate bounded Qwen thinking pass before final JSON')
+    parser.add_argument('--reasoning-tokens', type=int, default=256)
     parser.add_argument('--gpu-memory-utilization', type=float, default=0.78)
-    parser.add_argument('--output-dir', default='runs/boids_qwen_pilot_v2')
+    parser.add_argument('--output-dir', default='runs/boids_qwen_pilot_v4')
     parser.add_argument('--simulate-only', action='store_true')
     args = parser.parse_args()
     if args.steps < 0:
