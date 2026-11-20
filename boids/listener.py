@@ -1,8 +1,8 @@
 """External, observation-only Boids Silent Listener using offline vLLM.
 
-One concise rule *update* is requested per step. The running rule register is
-maintained by Python, not regenerated verbatim at each LLM call. No model source,
-hidden weights, or private ground truth are provided to the LLM.
+One concise rule *update* is requested per step. Python maintains the complete
+hypothesis register and an observation-derived evidence ledger separately.
+No model source, hidden weights, or private ground truth are provided to the LLM.
 """
 from __future__ import annotations
 
@@ -52,8 +52,8 @@ class RuleUpdate(BaseModel):
 
 
 SYSTEM_PROMPT = '''Infer unknown agent behavior from COMPLETE observations of a 2D simulation.
-Use changes between steps to propose ONE short, tentative, falsifiable relation.
-Base it on observed evidence, not assumed hidden rules or coefficients.
+Use changes between steps AND cumulative observational evidence to propose ONE short, tentative, falsifiable relation.
+Cumulative evidence is descriptive, not causal proof. Base hypotheses only on observed data, not assumed hidden rules or coefficients.
 If a transition is shown, actively look for a testable conjecture; low confidence is fine.
 Use rules=[] only if no defensible conjecture is possible. Do not invent evidence.
 One new rule id (h1, h2...) or a revision of an existing id; Python preserves the rest.
@@ -95,10 +95,32 @@ def merge_register(previous: Hypotheses | None, update: RuleUpdate) -> Hypothese
         else:
             existing.append(rule)
             positions[rule.rule_id] = len(existing) - 1
-    confidence = update.global_confidence if update.rules else (
-        previous.global_confidence if previous is not None else 0.0
-    )
-    return Hypotheses(decision='continue', global_confidence=confidence, rules=existing)
+    # Preserve EXACTLY what the model reported, including scientifically
+    # inconsistent confidence. Diagnostics are tracked separately. Never silently
+    # replace this figure with zero or the previous step's confidence.
+    return Hypotheses(decision='continue',
+                      global_confidence=update.global_confidence, rules=existing)
+
+
+def confidence_diagnostics(result: Hypotheses, update: RuleUpdate) -> dict:
+    """Audit semantic consistency without rewriting the original model output.
+
+    Confidence is MODEL-REPORTED, not a calibrated statistical probability.
+    An empty cumulative rule register cannot justify positive confidence in
+    inferred rules. A nonempty register can legitimately have no new updates.
+    """
+    if not result.rules and update.global_confidence > 0.0:
+        return {
+            'status': 'inconsistent_empty_register',
+            'reported_global_confidence': update.global_confidence,
+            'rule_count': 0,
+            'message': 'Positive confidence reported despite zero accumulated hypotheses',
+        }
+    return {
+        'status': 'ok',
+        'reported_global_confidence': update.global_confidence,
+        'rule_count': len(result.rules),
+    }
 
 
 def count_template_tokens(rendered: Any) -> int:
@@ -229,17 +251,23 @@ def compact_register(previous: Hypotheses | None) -> dict | list:
 
 def make_observation_message(snapshot: dict, previous: Hypotheses | None,
                              previous_snapshot: dict | None,
-                             *, compact: bool) -> str:
+                             *, compact: bool, evidence: dict | None = None) -> str:
     """One full observation: no sampling, truncation or fabricated facts."""
     dump = lambda value: json.dumps(value, separators=(',', ':'), ensure_ascii=False)
     reg = dump(compact_register(previous)) if compact else format_register(previous)
     state = dump(compact_snapshot(snapshot)) if compact else dump(snapshot)
     changes = dump(observed_changes(previous_snapshot, snapshot))
-    # Same inference task for both formats (baseline measurement is comparable).
+    # The evidence block is IDENTICAL in compact and verbose modes, making
+    # the token baseline a comparison only of snapshot/register encoding.
+    evidence_section = (
+        f'Cumulative observational evidence (descriptive, not proof): {dump(evidence)}\n'
+        if evidence is not None else ''
+    )
     return (
         f'Step {snapshot["step"]}. Existing hypotheses: {reg}\n'
         f'Current complete snapshot: {state}\n'
         f'Changes since prior step: {changes}\n'
+        + evidence_section +
         'Find one testable candidate relation (or none if no defensible evidence).'
     )
 
@@ -261,6 +289,7 @@ class SilentListener:
         self.last_usage: dict | None = None
         self.last_attempts: list[dict] = []
         self.last_reasoning: dict | None = None
+        self.last_confidence_validation: dict | None = None
         self.engine = LLM(
             model=model_name, dtype='float16', max_model_len=max_model_len,
             max_num_seqs=1, enforce_eager=True,
@@ -340,19 +369,26 @@ class SilentListener:
         return raw.strip()[:280]
 
     def observe(self, snapshot: dict, previous: Hypotheses | None,
-                previous_snapshot: dict | None = None):
+                previous_snapshot: dict | None = None,
+                evidence: dict | None = None):
         self.last_raw_text = None
         self.last_usage = None
         self.last_attempts = []
         self.last_reasoning = None
+        self.last_confidence_validation = None
         step = snapshot['step']
         base_message = make_observation_message(
             snapshot, previous, previous_snapshot,
-            compact=(self.prompt_format == 'compact'),
+            compact=(self.prompt_format == 'compact'), evidence=evidence,
         )
         # Exact baseline is computed with the SAME model tokenizer later.
         verbose_message = make_observation_message(
-            snapshot, previous, previous_snapshot, compact=False,
+            snapshot, previous, previous_snapshot,
+            compact=False, evidence=evidence,
+        )
+        without_evidence_message = make_observation_message(
+            snapshot, previous, previous_snapshot,
+            compact=(self.prompt_format == 'compact'), evidence=None,
         )
         notes = self._run_reasoning(base_message) if self.thinking else ''
         retry_note = ''
@@ -371,6 +407,13 @@ class SilentListener:
             ]
             baseline_tokens = self._check_prompt_size_unbounded(
                 baseline_messages, thinking=False,
+            )
+            no_evidence_tokens = self._check_prompt_size_unbounded(
+                [
+                    {'role': 'system', 'content': SYSTEM_PROMPT},
+                    {'role': 'user', 'content': without_evidence_message +
+                     (f'\nPreliminary analysis: {notes}' if notes else '') + retry_note},
+                ], thinking=False,
             )
             started = time.perf_counter()
             output = self.engine.chat(
@@ -391,6 +434,8 @@ class SilentListener:
                                       (len(output.prompt_token_ids) if output.prompt_token_ids is not None
                                        else preflight_tokens),
                 'prompt_format': self.prompt_format,
+                'no_evidence_baseline_tokens': no_evidence_tokens,
+                'evidence_overhead_tokens': preflight_tokens - no_evidence_tokens,
             }
             self.last_raw_text = raw
             self.last_usage = usage
@@ -401,6 +446,12 @@ class SilentListener:
                                         len(gen.token_ids), self.max_output_tokens,
                                         step=step)
                 current = merge_register(previous, update)
+                validation = confidence_diagnostics(current, update)
+                self.last_confidence_validation = validation
+                record['parsed_update'] = update.model_dump()
+                record['confidence_validation'] = validation
+                usage['reported_global_confidence'] = update.global_confidence
+                usage['confidence_quality'] = validation['status']
                 return current, raw, usage
             except GenerationValidationError as err:
                 record['validation_error'] = str(err)
