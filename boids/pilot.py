@@ -9,6 +9,7 @@ from pathlib import Path
 import traceback
 
 from boids import BoidsModel, BoidsParameters
+from evidence import EvidenceLedger
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -47,6 +48,8 @@ def run(args: argparse.Namespace) -> Path:
         'max_model_len': args.max_model_len,
         'max_output_tokens': args.max_output_tokens,
         'prompt_format': args.prompt_format,
+        'evidence_memory': 'cumulative_observation_only_v5',
+        'confidence_validation': 'logged_without_modifying_model_values',
         'seed': args.seed,
         'population_size': args.agents,
     })
@@ -65,10 +68,14 @@ def run(args: argparse.Namespace) -> Path:
         )
 
     previous_snapshot = None
+    evidence_ledger = EvidenceLedger()
     monitor_fields = ['step', 'agent_count', 'mean_neighbors', 'global_alignment',
                       'input_tokens', 'output_tokens', 'latency_seconds',
                       'finish_reason', 'attempt', 'verbose_baseline_tokens',
-                      'saved_input_tokens', 'prompt_format', 'rule_count', 'status']
+                      'saved_input_tokens', 'prompt_format', 'rule_count', 'status',
+                      'reported_global_confidence', 'confidence_quality',
+                      'evidence_transitions', 'evidence_agent_transitions',
+                      'evidence_overhead_tokens', 'no_evidence_baseline_tokens']
     with (out / 'monitor.csv').open('w', newline='', encoding='utf-8') as monitor_file:
         writer = csv.DictWriter(monitor_file, fieldnames=monitor_fields)
         writer.writeheader()
@@ -79,6 +86,14 @@ def run(args: argparse.Namespace) -> Path:
             if len(snapshot['agents']) != args.agents:
                 raise AssertionError('Snapshot does not contain every agent')
             append_jsonl(out / 'snapshots.jsonl', snapshot)
+            # Cumulative descriptive evidence is computed ONLY from public
+            # snapshots. The full history remains separately on disk.
+            evidence_ledger.update(snapshot, previous_snapshot)
+            evidence_full = evidence_ledger.to_disk_dict()
+            evidence_summary = evidence_ledger.to_prompt_dict()
+            write_json(out / 'evidence_current.json', evidence_full)
+            append_jsonl(out / 'evidence_history.jsonl',
+                         {'step': step, **evidence_full})
             metrics = snapshot['system_metrics']
             row = {
                 'step': step, 'agent_count': len(snapshot['agents']),
@@ -87,10 +102,15 @@ def run(args: argparse.Namespace) -> Path:
                 'input_tokens': '', 'output_tokens': '', 'latency_seconds': '',
                 'finish_reason': '', 'attempt': '', 'rule_count': '',
                 'status': 'snapshot_saved',
+                'evidence_transitions': evidence_ledger.transitions_observed,
+                'evidence_agent_transitions': evidence_ledger.agent_transitions_observed,
             }
             if listener is not None:
                 try:
-                    result, raw, usage = listener.observe(snapshot, hypotheses, previous_snapshot)
+                    result, raw, usage = listener.observe(
+                        snapshot, hypotheses, previous_snapshot,
+                        evidence=evidence_summary,
+                    )
                 except Exception as exc:
                     row['status'] = 'inference_error'
                     append_jsonl(out / 'errors.jsonl', {
@@ -108,8 +128,24 @@ def run(args: argparse.Namespace) -> Path:
                     print(f'Step {step}: {exc}', flush=True)
                     raise
                 hypotheses = result
-                record = {'step': step, **result.model_dump(), 'usage': usage}
+                record = {'step': step, **result.model_dump(), 'usage': usage,
+                          'confidence_validation': listener.last_confidence_validation}
                 append_jsonl(out / 'hypotheses_history.jsonl', record)
+                # Audit model output separately from the cumulative register:
+                # no silent confidence correction, even on empty-rule answers.
+                append_jsonl(out / 'model_updates.jsonl', {
+                    'step': step,
+                    'reported_update': listener.last_attempts[-1].get('parsed_update'),
+                    'confidence_validation': listener.last_confidence_validation,
+                })
+                if listener.last_confidence_validation['status'] != 'ok':
+                    append_jsonl(out / 'confidence_anomalies.jsonl', {
+                        'step': step,
+                        'validation': listener.last_confidence_validation,
+                        'raw_model_response': raw,
+                    })
+                    print(f'Step {step} confidence warning: '
+                          f"{listener.last_confidence_validation['message']}", flush=True)
                 write_json(out / 'hypotheses_current.json', result.model_dump())
                 for attempt in listener.last_attempts:
                     append_jsonl(out / 'raw_generations.jsonl', {'step': step, **attempt})
@@ -153,7 +189,7 @@ def main() -> None:
                         help='Run a separate bounded Qwen thinking pass before final JSON')
     parser.add_argument('--reasoning-tokens', type=int, default=256)
     parser.add_argument('--gpu-memory-utilization', type=float, default=0.78)
-    parser.add_argument('--output-dir', default='runs/boids_qwen_pilot_v4')
+    parser.add_argument('--output-dir', default='runs/boids_qwen_pilot_v5')
     parser.add_argument('--simulate-only', action='store_true')
     args = parser.parse_args()
     if args.steps < 0:
