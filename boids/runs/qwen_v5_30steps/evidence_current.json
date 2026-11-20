@@ -1,0 +1,112 @@
+{
+  "descriptive_only": true,
+  "coverage": {
+    "snapshots": 31,
+    "transitions": 30,
+    "agent_states": 310,
+    "agent_transitions": 300
+  },
+  "mean_system_metrics": {
+    "fraction_green": 0.6677,
+    "global_alignment": 0.41,
+    "mean_neighbors": 2.6258
+  },
+  "mean_transition_metrics": {
+    "abs_turn_degrees": 4.2351,
+    "toroidal_displacement": 2.0,
+    "abs_neighbor_count_change": 0.3733
+  },
+  "color_columns": [
+    "green",
+    "red"
+  ],
+  "observed_neighbor_count_color_rows": [
+    [
+      0,
+      0,
+      54
+    ],
+    [
+      1,
+      0,
+      49
+    ],
+    [
+      2,
+      44,
+      0
+    ],
+    [
+      3,
+      52,
+      0
+    ],
+    [
+      4,
+      65,
+      0
+    ],
+    [
+      5,
+      15,
+      0
+    ],
+    [
+      6,
+      31,
+      0
+    ]
+  ],
+  "previous_neighbor_count_turn_rows": [
+    [
+      0,
+      53,
+      0.0
+    ],
+    [
+      1,
+      45,
+      7.3594
+    ],
+    [
+      2,
+      44,
+      5.8392
+    ],
+    [
+      3,
+      52,
+      4.8099
+    ],
+    [
+      4,
+      60,
+      4.3353
+    ],
+    [
+      5,
+      15,
+      3.5481
+    ],
+    [
+      6,
+      31,
+      3.8379
+    ]
+  ],
+  "color_transitions": {
+    "green->green": 189,
+    "green->red": 13,
+    "red->green": 11,
+    "red->red": 87
+  },
+  "last_transition": {
+    "from_step": 29,
+    "to_step": 30,
+    "agent_count": 10,
+    "mean_abs_turn_degrees": 4.5571,
+    "mean_displacement": 2.0,
+    "mean_abs_neighbor_count_change": 0.2,
+    "color_changes": 1
+  }
+}

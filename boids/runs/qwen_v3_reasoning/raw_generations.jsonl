@@ -1,2 +1,0 @@
-{"step":0,"attempt":1,"raw":"{\"decision\": \"continue\", \"global_confidence\": 0.8, \"rules\": []}","usage":{"input_tokens":1777,"output_tokens":27,"latency_seconds":14.876,"finish_reason":"stop","attempt":1}}
-{"step":1,"attempt":1,"raw":"{\"decision\": \"continue\", \"global_confidence\": 0.95, \"rules\": []}","usage":{"input_tokens":2498,"output_tokens":29,"latency_seconds":11.636,"finish_reason":"stop","attempt":1}}

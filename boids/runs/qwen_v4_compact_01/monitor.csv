@@ -1,3 +1,0 @@
-step,agent_count,mean_neighbors,global_alignment,input_tokens,output_tokens,latency_seconds,finish_reason,attempt,verbose_baseline_tokens,saved_input_tokens,prompt_format,rule_count,status
-0,10,2.0,0.3131,1418,36,13.323,stop,1,1713,295,compact,0,continue
-1,10,2.2,0.3446,2126,25,9.539,stop,1,2434,308,compact,0,continue

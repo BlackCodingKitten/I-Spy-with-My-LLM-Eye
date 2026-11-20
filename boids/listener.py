@@ -7,6 +7,7 @@ No model source, hidden weights, or private ground truth are provided to the LLM
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Literal
 
@@ -14,59 +15,179 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 
 class Rule(BaseModel):
+    """One model-reported, UNVERIFIED, falsifiable hypothesis."""
     model_config = ConfigDict(extra='forbid')
-    rule_id: str = Field(min_length=1, max_length=16, description='A stable ID, e.g. h1')
-    natural_language: str = Field(min_length=1, max_length=120, description='One short, falsifiable hypothesis')
-    mathematical_law: str = Field(min_length=1, max_length=100, description='Short relation or unknown')
-    confidence: float = Field(ge=0.0, le=1.0)
-    status: Literal['tentative', 'supported', 'rejected']
-    evidence: str = Field(min_length=1, max_length=100, description='Specific observed change')
-    proposed_test: str = Field(min_length=1, max_length=110, description='One falsification test')
+    id: str = Field(min_length=1, max_length=16, pattern=r'^h[1-9][0-9]*$')
+    statement: str = Field(min_length=1, max_length=600)
+    falsified_if: str = Field(min_length=1, max_length=600)
+    evidence: str = Field(min_length=1, max_length=600)
+    confidence: Literal['low', 'medium', 'high']
+
+    @model_validator(mode='after')
+    def validate_statement(self):
+        if not self.statement.startswith('When ') or 'the agent tends to ' not in self.statement:
+            raise ValueError('Statement must use: When ..., the agent tends to ...')
+        if not self.statement.rstrip().endswith(('.', '!', '?')):
+            raise ValueError('Hypothesis must be a complete sentence')
+        if not self.falsified_if.strip().endswith(('.', '!', '?')):
+            raise ValueError('Falsification criterion must be a complete sentence')
+        for name in ('statement', 'falsified_if', 'evidence'):
+            if re.search(r'\b(?:a|an|the|to|of|from|with|if|and|or|as|at|is|for|by|in|on)\s*$',
+                         getattr(self, name).strip(), flags=re.IGNORECASE):
+                raise ValueError(f'{name} ends with an incomplete expression')
+        # A constrained decoder may close a string at the schema limit even if
+        # its sentence is unfinished. Never silently persist this as a result.
+        if len(self.evidence) == 600 and not self.evidence.rstrip().endswith(('.', '!', '?', ']', ')')):
+            raise ValueError('Evidence at the 600-character ceiling appears truncated')
+        return self
 
 
 class Hypotheses(BaseModel):
-    """Complete accumulated register persisted after every step."""
+    """Complete persistent hypothesis register, not statistical verification."""
     model_config = ConfigDict(extra='forbid')
-    decision: Literal['continue', 'final']
-    global_confidence: float = Field(ge=0.0, le=1.0)
     rules: list[Rule]
+    decision: Literal['continue']
+    reason_if_empty: str | None = Field(default=None, min_length=1, max_length=600)
 
     @model_validator(mode='after')
-    def unique_ids(self):
-        ids = [r.rule_id for r in self.rules]
+    def validate_register(self):
+        ids = [r.id for r in self.rules]
         if len(ids) != len(set(ids)):
-            raise ValueError('Duplicate rule IDs')
+            raise ValueError('Duplicate hypothesis IDs')
+        if self.rules and self.reason_if_empty is not None:
+            raise ValueError('reason_if_empty is only valid for an empty register')
         return self
 
 
 class RuleUpdate(BaseModel):
-    """Small response schema, with the same three top-level fields.
-
-    `rules` contains zero or ONE new/revised rule. The controller merges it
-    into the full register, preserving other hypotheses between rounds.
-    """
+    """Exactly one proposed/revised rule, except the strict empty-case."""
     model_config = ConfigDict(extra='forbid')
+    rules: list[Rule] = Field(min_length=0, max_length=1)
     decision: Literal['continue']
-    global_confidence: float = Field(ge=0.0, le=1.0)
-    rules: list[Rule] = Field(max_length=1)
+    reason_if_empty: str | None = Field(default=None, min_length=1, max_length=600)
+
+    @model_validator(mode='after')
+    def validate_update(self):
+        if self.rules and self.reason_if_empty is not None:
+            raise ValueError('Do not provide reason_if_empty when a rule is supplied')
+        if not self.rules and not self.reason_if_empty:
+            raise ValueError('Empty rules requires a specific reason_if_empty')
+        return self
 
 
-SYSTEM_PROMPT = '''Infer unknown agent behavior from COMPLETE observations of a 2D simulation.
-Use changes between steps AND cumulative observational evidence to propose ONE short, tentative, falsifiable relation.
-Cumulative evidence is descriptive, not causal proof. Base hypotheses only on observed data, not assumed hidden rules or coefficients.
-If a transition is shown, actively look for a testable conjecture; low confidence is fine.
-Use rules=[] only if no defensible conjecture is possible. Do not invent evidence.
-One new rule id (h1, h2...) or a revision of an existing id; Python preserves the rest.
-No statistical verification yet: decision must be continue. Output JSON only.'''
+SYSTEM_PROMPT = """You are the hypothesis generation stage of a pipeline that infers the hidden behavior of an agent in a 2D multi-agent simulation. You receive COMPLETE observations: step-by-step transitions and cumulative descriptive evidence. A later stage will test your hypothesis statistically. You do not verify anything yourself.
+
+YOUR TASK
+Propose exactly ONE tentative rule that describes how the agent behaves. The rule can be new (a new id such as h1, h2, ...) or a revision of an existing id. Producing a rule is the DEFAULT outcome. Returning an empty rules list is a failure of the task in almost every case.
+
+WHY A RULE IS EXPECTED
+This is a hypothesis generation stage, not a verification stage. A hypothesis does not need to be correct, complete or proven. It must be specific, consistent with at least part of the observed data, and falsifiable by later statistical tests. A wrong but testable rule is more useful than no rule, because the next stage can reject it. An empty answer gives the next stage nothing to test.
+
+MANDATORY PROCEDURE (follow it in order)
+1. Read the transitions. For the agent, list what changed between consecutive steps (position, heading, speed, distance to other entities, distance to walls or boundaries, neighbors, and any other observed variable).
+2. Read the cumulative evidence. Look for regularities, correlations, threshold-like patterns or recurring co-occurrences between a situation and a subsequent change.
+3. Check the existing rules, if any are provided. Do not duplicate them. If the evidence refines or contradicts one of them, revise that id. If it points to a different aspect of behavior, create a new id.
+4. Among the candidate regularities, pick the one that is most discriminative. Prefer a rule that would be false in many plausible alternative scenarios over a rule that is true almost by construction. Avoid vacuous statements such as "the agent moves" or "the agent changes position".
+5. Rewrite it as a conditional statement of the form "When <observable condition>, the agent tends to <observable action or change>".
+6. Verify that both the condition and the action use only quantities that appear in the observations. Do not introduce hidden variables, unobserved coefficients, internal goals or mechanisms you cannot see. Use numeric thresholds only if the data supports them, otherwise use qualitative comparisons such as "closer than before" or "above its typical value".
+7. State which observation would contradict the rule.
+8. Assign a confidence level. Low confidence is explicitly allowed and encouraged when evidence is thin.
+
+WHEN A TRANSITION IS SHOWN
+If at least one transition is provided, a defensible conjecture ALWAYS exists. Even a single transition supports a tentative rule such as a tendency to move toward or away from something, to keep or change direction, to speed up or slow down, or to react to proximity. Choose one and state it with low confidence if needed.
+
+WHEN rules=[] IS ALLOWED
+Use an empty rules list ONLY if ALL of the following are true:
+- no transition is available, or all available states are identical and unchanged
+- nothing in the cumulative evidence varies
+- you can state in one sentence the exact reason why no testable statement can be formed
+Doubt, uncertainty, low confidence, weak evidence or lack of statistical proof are NOT valid reasons to return an empty list. If you are hesitating, output a low-confidence rule instead.
+
+STRICT CONSTRAINTS
+- Cumulative evidence is descriptive, not causal proof. Treat it as a source of patterns to test, not as confirmation.
+- Do not invent evidence, numbers or events that are not in the input.
+- Propose only ONE rule per answer. Python preserves all other rules, so do not repeat them.
+- No statistical verification has been done yet, so the top-level "decision" must always be "continue".
+- The statement must be a single sentence, concrete, short and testable.
+
+FINAL SELF-CHECK (do this silently before answering)
+- Is there exactly one rule in the list?
+- Does the statement follow the "When ..., the agent tends to ..." form?
+- Does every quantity in the statement appear in the input?
+- Is "falsified_if" a concrete observation and not a restatement of the rule?
+- Is "decision" equal to "continue"?
+- Is the output pure JSON with nothing before or after it?
+
+OUTPUT FORMAT
+Output valid JSON only, with no text before or after it, no markdown fences and no comments.
+
+Schema:
+{
+  "rules": [
+    {
+      "id": "h1",
+      "statement": "When <observable condition>, the agent tends to <observable action or change>.",
+      "falsified_if": "<concrete observation that would contradict the rule>",
+      "evidence": "<specific steps or patterns in the input that suggested the rule>",
+      "confidence": "low" | "medium" | "high"
+    }
+  ],
+  "decision": "continue"
+}
+
+Only if the conditions for an empty list are all met, output:
+{
+  "rules": [],
+  "reason_if_empty": "<one sentence>",
+  "decision": "continue"
+}
+
+FORMAT EXAMPLE (the content is only an illustration of the format, never copy it)
+{"rules": [{"id": "h1", "statement": "When the distance to the nearest other agent decreases between two steps, the agent tends to increase its speed in the following step.", "falsified_if": "Across the observed steps, speed does not increase more often after a decrease in nearest-neighbor distance than after an increase.", "evidence": "Speed rises after the closing-distance transitions shown in the first and third steps.", "confidence": "low"}], "decision": "continue"}
+"""
 
 
 class GenerationValidationError(ValueError):
     """Invalid output from the constrained-generation step."""
 
 
+def _has_observable_variation(snapshot: dict, previous_snapshot: dict | None,
+                              evidence: dict | None) -> bool:
+    """Detect whether the no-rule exception could apply without hidden state.
+
+    At step zero, cross-sectional variation can support tentative statements.
+    At later steps, any changed agent variable supports a transition hypothesis.
+    This is a conservative procedural check, not a claim of scientific proof.
+    """
+    agents = snapshot.get('agents', [])
+    if previous_snapshot is not None:
+        prev = {a['id']: a for a in previous_snapshot.get('agents', [])}
+        for a in agents:
+            if a['id'] not in prev or a != prev[a['id']]:
+                return True
+    for key in ('position', 'direction', 'velocity', 'speed', 'heading_degrees',
+                'color', 'neighbor_count', 'neighbors'):
+        if len({json.dumps(a.get(key), sort_keys=True) for a in agents}) > 1:
+            return True
+    if evidence:
+        for name in ('observed_neighbor_count_color_rows',
+                     'previous_neighbor_count_turn_rows'):
+            if len(evidence.get(name, [])) > 1:
+                return True
+        for name in ('last_transition',):
+            item = evidence.get(name)
+            if item and any(item.get(k, 0) for k in
+                            ('mean_abs_turn_degrees', 'mean_displacement',
+                             'mean_abs_neighbor_count_change', 'color_changes')):
+                return True
+    return False
+
+
 def parse_response(raw_text: str, finish_reason: str | None,
                    output_token_count: int, max_output_tokens: int,
-                   *, step: int | None = None) -> RuleUpdate:
+                   *, step: int | None = None, snapshot: dict | None = None,
+                   previous_snapshot: dict | None = None,
+                   evidence: dict | None = None) -> RuleUpdate:
     if finish_reason == 'length':
         raise GenerationValidationError(
             f'Output token limit reached ({output_token_count}/{max_output_tokens}); JSON may be truncated'
@@ -78,48 +199,40 @@ def parse_response(raw_text: str, finish_reason: str | None,
             f'Invalid JSON/schema (finish_reason={finish_reason!r}, '
             f'{output_token_count}/{max_output_tokens} tokens): {exc.errors(include_url=False)[:2]}'
         ) from exc
-    if step == 0 and update.rules:
-        # A tentative hypothesis from one snapshot is not automatically false,
-        # but it must not be presented as causally established.
-        pass
+    if not update.rules and snapshot is not None and _has_observable_variation(
+            snapshot, previous_snapshot, evidence):
+        raise GenerationValidationError(
+            'Empty rules are not permitted: observable variation or transitions exist. '
+            'Propose one low-confidence falsifiable conjecture instead.'
+        )
     return update
 
 
 def merge_register(previous: Hypotheses | None, update: RuleUpdate) -> Hypotheses:
-    """Stable persistent memory; no silent deletion or reset between rounds."""
+    """Keep all prior rules and apply at most one new/revised proposal."""
     existing = list(previous.rules) if previous is not None else []
-    positions = {rule.rule_id: idx for idx, rule in enumerate(existing)}
+    positions = {rule.id: idx for idx, rule in enumerate(existing)}
     for rule in update.rules:
-        if rule.rule_id in positions:
-            existing[positions[rule.rule_id]] = rule
+        if rule.id in positions:
+            existing[positions[rule.id]] = rule
         else:
             existing.append(rule)
-            positions[rule.rule_id] = len(existing) - 1
-    # Preserve EXACTLY what the model reported, including scientifically
-    # inconsistent confidence. Diagnostics are tracked separately. Never silently
-    # replace this figure with zero or the previous step's confidence.
-    return Hypotheses(decision='continue',
-                      global_confidence=update.global_confidence, rules=existing)
+            positions[rule.id] = len(existing) - 1
+    return Hypotheses(
+        decision='continue', rules=existing,
+        reason_if_empty=update.reason_if_empty if not existing else None,
+    )
 
 
-def confidence_diagnostics(result: Hypotheses, update: RuleUpdate) -> dict:
-    """Audit semantic consistency without rewriting the original model output.
-
-    Confidence is MODEL-REPORTED, not a calibrated statistical probability.
-    An empty cumulative rule register cannot justify positive confidence in
-    inferred rules. A nonempty register can legitimately have no new updates.
-    """
-    if not result.rules and update.global_confidence > 0.0:
-        return {
-            'status': 'inconsistent_empty_register',
-            'reported_global_confidence': update.global_confidence,
-            'rule_count': 0,
-            'message': 'Positive confidence reported despite zero accumulated hypotheses',
-        }
+def generation_diagnostics(result: Hypotheses, update: RuleUpdate) -> dict:
+    """No model-provided confidence is treated as statistical verification."""
     return {
-        'status': 'ok',
-        'reported_global_confidence': update.global_confidence,
-        'rule_count': len(result.rules),
+        'status': 'hypothesis_proposed' if update.rules else 'empty_with_reason',
+        'reported_rule_count': len(update.rules),
+        'registered_rule_count': len(result.rules),
+        'model_confidence': update.rules[0].confidence if update.rules else None,
+        'statistical_verification': 'not_performed',
+        'reason_if_empty': update.reason_if_empty,
     }
 
 
@@ -169,17 +282,8 @@ def observed_changes(previous: dict | None, current: dict) -> dict:
 def format_register(previous: Hypotheses | None) -> str:
     if previous is None or not previous.rules:
         return '[]'
-    # Preserve the full register on disk; send the model sufficient information
-    # to update a hypothesis while minimizing redundant prompt text.
-    return json.dumps([
-        {'rule_id': r.rule_id, 'hypothesis': r.natural_language,
-         'math': r.mathematical_law, 'status': r.status,
-         'confidence': r.confidence, 'evidence': r.evidence,
-         'proposed_test': r.proposed_test}
-        for r in previous.rules
-    ], separators=(',', ':'), ensure_ascii=False)
-
-
+    return json.dumps([r.model_dump() for r in previous.rules],
+                      separators=(',', ':'), ensure_ascii=False)
 
 
 def compact_snapshot(snapshot: dict) -> dict:
@@ -268,7 +372,7 @@ def make_observation_message(snapshot: dict, previous: Hypotheses | None,
         f'Current complete snapshot: {state}\n'
         f'Changes since prior step: {changes}\n'
         + evidence_section +
-        'Find one testable candidate relation (or none if no defensible evidence).'
+        'Generate exactly one tentative rule; an empty list is allowed only under the system prompt exception.'
     )
 
 
@@ -276,12 +380,16 @@ class SilentListener:
     def __init__(self, model_name: str, max_model_len: int = 4096,
                  max_output_tokens: int = 512, gpu_memory_utilization: float = 0.78,
                  seed: int = 42, thinking: bool = False, reasoning_tokens: int = 256,
-                 prompt_format: Literal['compact', 'verbose'] = 'compact'):
+                 prompt_format: Literal['compact', 'verbose'] = 'compact',
+                 max_retry_output_tokens: int = 1024):
         from vllm import LLM, SamplingParams
         from vllm.sampling_params import StructuredOutputsParams
 
         self.max_model_len = max_model_len
         self.max_output_tokens = max_output_tokens
+        if max_retry_output_tokens < max_output_tokens:
+            raise ValueError('Retry output budget cannot be smaller than the first budget')
+        self.max_retry_output_tokens = max_retry_output_tokens
         self.thinking = thinking
         self.reasoning_tokens = reasoning_tokens
         self.prompt_format = prompt_format
@@ -289,7 +397,7 @@ class SilentListener:
         self.last_usage: dict | None = None
         self.last_attempts: list[dict] = []
         self.last_reasoning: dict | None = None
-        self.last_confidence_validation: dict | None = None
+        self.last_generation_validation: dict | None = None
         self.engine = LLM(
             model=model_name, dtype='float16', max_model_len=max_model_len,
             max_num_seqs=1, enforce_eager=True,
@@ -301,6 +409,13 @@ class SilentListener:
         self.sampling = SamplingParams(
             temperature=0.6, top_p=0.95, top_k=20, repetition_penalty=1.0,
             max_tokens=max_output_tokens,
+            structured_outputs=StructuredOutputsParams(json=RuleUpdate.model_json_schema()),
+        )
+        # The higher budget is used ONLY if the first JSON was cut off by the
+        # output limit; never waste tokens on every successful response.
+        self.retry_sampling = SamplingParams(
+            temperature=0.6, top_p=0.95, top_k=20, repetition_penalty=1.0,
+            max_tokens=max_retry_output_tokens,
             structured_outputs=StructuredOutputsParams(json=RuleUpdate.model_json_schema()),
         )
         self.reasoning_sampling = SamplingParams(
@@ -375,7 +490,7 @@ class SilentListener:
         self.last_usage = None
         self.last_attempts = []
         self.last_reasoning = None
-        self.last_confidence_validation = None
+        self.last_generation_validation = None
         step = snapshot['step']
         base_message = make_observation_message(
             snapshot, previous, previous_snapshot,
@@ -392,14 +507,21 @@ class SilentListener:
         )
         notes = self._run_reasoning(base_message) if self.thinking else ''
         retry_note = ''
+        self._retry_due_to_length = False
         for attempt in range(2):
+            # No larger budget is needed unless the previous answer was truncated.
+            # Legacy mock engines without retry_sampling retain old test behavior.
+            output_budget = (getattr(self, 'max_retry_output_tokens', self.max_output_tokens)
+                             if attempt and self._retry_due_to_length else self.max_output_tokens)
+            sampling = (self.retry_sampling if attempt and self._retry_due_to_length
+                        else self.sampling)
             messages = [
                 {'role': 'system', 'content': SYSTEM_PROMPT},
                 {'role': 'user', 'content': base_message +
                  (f'\nPreliminary analysis: {notes}' if notes else '') + retry_note},
             ]
             preflight_tokens = self._check_prompt_size(
-                messages, thinking=False, reserved_output=self.max_output_tokens)
+                messages, thinking=False, reserved_output=output_budget)
             baseline_messages = [
                 {'role': 'system', 'content': SYSTEM_PROMPT},
                 {'role': 'user', 'content': verbose_message +
@@ -417,7 +539,7 @@ class SilentListener:
             )
             started = time.perf_counter()
             output = self.engine.chat(
-                messages, sampling_params=self.sampling,
+                messages, sampling_params=sampling,
                 chat_template_kwargs={'enable_thinking': False}, use_tqdm=False,
             )[0]
             elapsed = time.perf_counter() - started
@@ -429,6 +551,7 @@ class SilentListener:
                 'latency_seconds': round(elapsed, 3),
                 'finish_reason': gen.finish_reason,
                 'attempt': attempt + 1,
+                'output_budget_tokens': output_budget,
                 'verbose_baseline_tokens': baseline_tokens,
                 'saved_input_tokens': baseline_tokens -
                                       (len(output.prompt_token_ids) if output.prompt_token_ids is not None
@@ -443,23 +566,34 @@ class SilentListener:
             self.last_attempts.append(record)
             try:
                 update = parse_response(raw, gen.finish_reason,
-                                        len(gen.token_ids), self.max_output_tokens,
-                                        step=step)
+                                        len(gen.token_ids), output_budget,
+                                        step=step, snapshot=snapshot,
+                                        previous_snapshot=previous_snapshot,
+                                        evidence=evidence)
                 current = merge_register(previous, update)
-                validation = confidence_diagnostics(current, update)
-                self.last_confidence_validation = validation
-                record['parsed_update'] = update.model_dump()
-                record['confidence_validation'] = validation
-                usage['reported_global_confidence'] = update.global_confidence
-                usage['confidence_quality'] = validation['status']
+                validation = generation_diagnostics(current, update)
+                self.last_generation_validation = validation
+                record['parsed_update'] = update.model_dump(exclude_none=True)
+                record['generation_validation'] = validation
+                usage['generation_quality'] = validation['status']
+                usage['model_confidence'] = validation['model_confidence']
                 return current, raw, usage
             except GenerationValidationError as err:
                 record['validation_error'] = str(err)
-                # Doubling the same insufficient output budget wastes inference.
                 if gen.finish_reason == 'length':
+                    # Retry with a bigger capped budget. The prompt context
+                    # preflight above will refuse the retry if it cannot fit;
+                    # no observations are truncated. Do not feed back the
+                    # incomplete answer as if it were evidence.
+                    bigger = getattr(self, 'max_retry_output_tokens', self.max_output_tokens)
+                    if attempt == 0 and bigger > output_budget and hasattr(self, 'retry_sampling'):
+                        self._retry_due_to_length = True
+                        retry_note = ('\nThe preceding JSON was truncated. Return ONE very short '
+                                      'tentative rule with a full falsification criterion; JSON only.')
+                        continue
                     raise GenerationValidationError(
-                        f'Output exceeded {self.max_output_tokens} tokens at step {step}; '
-                        'not retrying unchanged budget. See raw_generations.jsonl.'
+                        f'Output exceeded {output_budget} tokens at step {step}; '
+                        'no further retry budget is configured. See raw_generations.jsonl.'
                     ) from err
                 if attempt == 1:
                     raise GenerationValidationError(
@@ -468,7 +602,7 @@ class SilentListener:
                     ) from err
                 retry_note = (
                     '\nPrevious output was invalid: ' + str(err) +
-                    '\nCRITICAL: Output a single concise rule update (or an empty array). '
-                    'Each description must be short; JSON only.'
+                    '\nCRITICAL: Generate exactly ONE complete, falsifiable, tentative rule. '
+                    'Use confidence low if uncertain. Each text field must be at most 600 characters; JSON only.'
                 )
         raise AssertionError('Unreachable')

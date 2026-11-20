@@ -1,9 +1,9 @@
 {
-  "created_utc": "2026-11-20T16:38:59.174884+00:00",
+  "created_utc": "2026-11-20T18:09:39.684275+00:00",
   "llm_model": "Qwen/Qwen3.5-0.8B",
   "mode": "vllm_offline",
-  "planned_steps": 1,
-  "planned_snapshots": 2,
+  "planned_steps": 30,
+  "planned_snapshots": 31,
   "all_agents_per_step": true,
   "numerical_rounding_decimals": 4,
   "statistical_validation": "not_in_this_pilot",
@@ -11,7 +11,10 @@
   "reasoning_tokens": 256,
   "max_model_len": 4096,
   "max_output_tokens": 512,
+  "max_retry_output_tokens": 1024,
   "prompt_format": "compact",
+  "evidence_memory": "cumulative_observation_only_v5",
+  "confidence_validation": "logged_without_modifying_model_values",
   "seed": 42,
   "population_size": 10
 }
