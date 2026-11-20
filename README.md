@@ -1,261 +1,93 @@
-# Comfortably Dumb: *How an Ignorant External LLM Learns by Simply Watching Agents*
+<p align="center">
+  <img src="assets/silent-listener-logo.png" alt="Silent Listener mascot: a curious robot detective holding a magnifying glass" width="285" />
+</p>
 
-**A reproducible research testbed for passive rule discovery in agent-based systems.**
+<p align="center">
+  <img src="assets/title-wordart.svg" alt="I Spy with My LLM Eye — Inferring Agent-Based Model Rules through Iterative Observation and Statistical Feedback" width="900" />
+</p>
 
-*Python 3.12+ · Mesa 3.5.2 · Solara · local Ollama inference · MultiVeStA-oriented interfaces*
+<p align="center"><em>Observe the world. Question its behavior. Discover the rules.</em></p>
 
 ---
 
-## Overview
+## The vision
 
-Can a language model infer how an unfamiliar system works **without seeing its source code, receiving its rules, or acting on its agents**?
+**What if a language model could discover the rules of a simulated world without ever seeing its source code?**
 
-**Comfortably Dumb** explores that question through two independent agent-based environments implemented in [Mesa](https://mesa.readthedocs.io/). A locally running LLM watches successive observations, develops hypotheses, records evidence and uncertainty, and attempts to reconstruct the hidden mechanisms that generate the observed behavior.
+*I Spy with My LLM Eye* explores whether a small, locally deployed large language model (LLM) can act as an **external scientific observer** of an agent-based model (ABM). Rather than controlling agents or being embedded in their decision-making, the LLM watches the behavior that emerges from their interactions and attempts to infer the hidden rules that produce it.
 
-The LLM is an **external, passive observer**. It does not control the simulation, receive its parameters, or inspect the underlying agent implementations. Its evolving hypotheses are preserved between inference rounds; its model weights are **not** updated. In this repository, *learning* refers to incremental inference from observations, not neural-network training.
+The aim is not simply to describe what happens in a simulation. It is to move **from observation to explanation**: proposing falsifiable hypotheses, predicting what should happen under new conditions, confronting those predictions with statistical evidence, and refining the hypotheses accordingly.
 
-The two environments are deliberately different:
+## A world of agents, an observer of rules
 
-| Environment | Underlying dynamics | What the observer sees | What it must infer |
-| --- | --- | --- | --- |
-| **[Boids Observation](boids-observation/)** | Continuous-space collective motion | Agent identities, 2D positions, time | Local movement interactions and environmental constraints |
-| **[Schelling Observation](shelling-observation/)** | Discrete-grid residential sorting | Agent identities, grid positions, anonymous groups A/B, time | Relocation decisions and the relationship between neighborhood composition and movement |
+Agent-based models generate complex collective phenomena from comparatively simple local interactions. A flock forms without any bird being instructed to create a flock; patterns of segregation can emerge without any individual agent having a global plan.
 
-> **Naming:** The directory is `shelling-observation` (as specified for the project). The scientific model is **Schelling**.
+These emergent outcomes are visible. Their underlying mechanisms, however, are not necessarily obvious to an observer. Several different rules may even produce similar-looking behavior.
 
-## Repository structure
+This project asks whether an LLM can navigate that ambiguity by treating the simulation as an object of scientific inquiry rather than as a conversational task.
 
-```text
-mesa-observation-projects/
-├── README.md
-├── boids-observation/
-│   ├── app.py                     # Interactive Mesa / Solara application
-│   ├── model.py                   # Boids simulation
-│   ├── agents.py                  # Agent behavior
-│   ├── simulate.py                # Deterministic headless runner
-│   ├── adapter.py                 # reset / next / eval interface
-│   ├── bridge.py                  # JSON Lines subprocess interface
-│   ├── observer_core.py          # Shared inference and checkpoint engine
-│   ├── observer_prompt.py        # Scientific prompt
-│   ├── silent_listener/
-│   │   └── silent_listenr.py      # Block-sampled observer
-│   ├── continuous_listener/
-│   │   └── conutinuous_silent_listener.py
-│   ├── tests/
-│   ├── pyproject.toml
-│   └── .gitignore
-└── shelling-observation/
-    └── ...                        # Same standalone project layout
-```
+## The scientific loop
 
-Each environment can be published and installed as a **separate GitHub repository**. Generated data, checkpoints, inference logs, local environments, secrets, and model weights are excluded by each project's `.gitignore`.
+<p align="center"><strong>Simulate &rarr; Observe &rarr; Hypothesize &rarr; Test &rarr; Revise &rarr; Repeat</strong></p>
 
-## Quick start
+The research follows an iterative cycle:
 
-### 1. Prepare the software
+1. **Observe.** Run controlled ABM simulations and collect permitted observations of individual and collective behavior.
+2. **Hypothesize.** Ask the external *Silent Listener* to formulate candidate rules, express their expected consequences, and identify uncertainties.
+3. **Test.** Design new simulation conditions that could distinguish competing explanations, and evaluate relevant outcomes with statistical model checking.
+4. **Revise.** Feed the evidence back to the observer, which may strengthen, refine, replace, or reject its hypotheses.
+5. **Remember.** Preserve the evolving hypotheses, supporting evidence, rejected alternatives, and experimental history across rounds.
 
-You need **Python 3.12 or later** and preferably [`uv`](https://docs.astral.sh/uv/). The project declares Mesa 3.5.2 and its visualization dependencies in `pyproject.toml`.
+The objective is **progressive rule discovery**, not one-shot pattern recognition.
 
-For LLM experiments, also install [Ollama](https://ollama.com/) and make the configured local model available:
+## Research questions
 
-```bash
-ollama pull qwen3.5:4b-q4_K_M
-ollama serve
-```
+The project investigates whether an external LLM can:
 
-Run `ollama serve` in a separate terminal **only if the Ollama service is not already running**. The applications can be explored without Ollama when observation is disabled.
+- Infer local behavioral mechanisms from observed agent interactions and emergent dynamics.
+- Improve the quality of its hypotheses through iterative experimentation and statistically grounded feedback.
+- Distinguish between alternative rules that initially appear consistent with the same observations.
+- Generalize its inferred explanations to previously unseen simulation conditions.
 
-### 2. Choose an environment and launch its GUI
+A central evaluation question is whether feedback and experimentation lead to improvements **beyond what the same model can infer from a single observation round**.
 
-Run one project at a time from **its own directory**:
+## Experimental worlds
 
-```bash
-cd boids-observation
-uv sync
-uv run solara run app.py
-```
+**Boids — Collective motion.** Flocking provides a testbed for recovering local interaction principles from positions, movements, and changes in group structure.
 
-Or, for Schelling:
+**Schelling — Emergent segregation.** Residential segregation offers a complementary setting in which local preferences and movements give rise to large-scale spatial patterns.
 
-```bash
-cd shelling-observation
-uv sync
-uv run solara run app.py
-```
+Together, these environments provide qualitatively different forms of emergence with known underlying rules. Those rules serve as a **ground truth for evaluation** but remain hidden from the observer during discovery.
 
-Open the local URL printed by Solara (normally `http://localhost:8765`). Adjust the simulation controls and use **Reset** to instantiate a new run with the selected parameters.
+## An evidence-driven approach
 
-By default, **no LLM listener is enabled**.
+The project brings together three complementary elements:
 
-### 3. Enable exactly one passive observer
+| Component | Scientific role |
+| :-- | :-- |
+| **Mesa** | Provides the agent-based worlds and controlled simulations. |
+| **Silent Listener, powered by vLLM** | Runs an LLM locally, outside the ABM, to develop and revise hypotheses. |
+| **MultiVeStA** | Supports statistical model checking of observable properties and comparisons between experimental conditions. |
 
-From the chosen project's directory, launch **one** of these modes:
+The intended LLM inference mode is **local and offline**, invoked from Python through a vLLM engine without requiring a separately managed inference server. The experimental design is also intended to remain mindful of limited GPU resources.
 
-```bash
-# Block-sampled observation: five snapshots, 10 simulation steps apart
-OBSERVATION_LISTENER=block uv run solara run app.py
+Statistical evidence can support or challenge the **predictions** of a hypothesis; it does not, by itself, prove that the inferred rule is the true underlying mechanism. Consequently, the research distinguishes between predictive adequacy, statistical uncertainty, and agreement with the hidden ground-truth rules. The LLM's own confidence assessments are not treated as statistical confidence intervals.
 
-# Continuous observation: capture every simulation step
-OBSERVATION_LISTENER=continuous uv run solara run app.py
-```
+## Building on prior research
 
-Do not run both listener modes against the same simulation. The environment variable is read when `app.py` starts; restart the Solara process to change modes.
+This project takes inspiration from two lines of work:
 
-| Property | Block listener | Continuous listener |
-| --- | --- | --- |
-| Capture interval | Every 10 steps | Every step |
-| Normal inference batch | 5 snapshots / 50 simulated steps | 5–6 sequential snapshots |
-| Persistent observations | Yes | Yes |
-| Local reasoning + JSON consolidation | Yes | Yes |
-| Checkpoint and offline resume | Yes | Yes |
-| Changes Mesa agent behavior | **No** | **No** |
+- *Statistical Model Checking of Python Agent-Based Models: An Integration of MultiVeStA and Mesa* — demonstrating statistically grounded analysis of Mesa models.
+- *Towards Agentic Agent-Based Models: Feasibility, Performance, and Statistical Model Checking* — investigating the reliability and computational consequences of introducing LLM-driven decisions into an ABM.
 
-The inference engine uses the original scientific prompt, `qwen3.5:4b-q4_K_M`, an **8,192-token context**, a **4,096-token reasoning budget**, and a separate **1,536-token JSON budget**. If the reasoning generation reaches its limit, the engine can still attempt structured consolidation. Inference runs separately from Mesa's stepping loop.
+**Our change of perspective is deliberate:** instead of asking what happens when an LLM **acts inside** a simulated world, we ask what an LLM can **learn about** that world by observing it from outside.
 
-**Visibility limit:** the LLM receives data for at most **40 agents per snapshot**, even when the simulation contains more. The full captured population is retained on disk. For Schelling, the visible observations include anonymous group labels A/B; this difference from the original coordinates-only prompt must be acknowledged in experimental reports.
+## Scope and research status
 
-### 4. Inspect progress and control an experiment
+This repository is intended as a research workspace for the design, experiments, and evaluation of the *Silent Listener* approach. The project focuses **exclusively on an external observer**: agents retain their original, non-LLM rules throughout the study.
 
-Open a **second terminal** in the same project directory. For the block listener:
-
-```bash
-uv run python silent_listener/silent_listenr.py --status
-uv run python silent_listener/silent_listenr.py --watch
-uv run python silent_listener/silent_listenr.py --stop
-uv run python silent_listener/silent_listenr.py --stop-now
-uv run python silent_listener/silent_listenr.py --resume
-uv run python silent_listener/silent_listenr.py --finish
-```
-
-For the continuous listener, replace the command path with:
-
-```text
-continuous_listener/conutinuous_silent_listener.py
-```
-
-Control semantics:
-
-| Command | Behavior |
-| --- | --- |
-| `--status` | Print the latest recorded state |
-| `--watch` | Refresh the state every three seconds |
-| `--stop` | Complete the active Ollama call, then pause and checkpoint |
-| `--stop-now` | Interrupt the active call, pause and checkpoint; retry the uncommitted batch later |
-| `--resume` | Resume the paused observer while its original Solara process is still alive |
-| `--finish` | Finish after the observations already captured have been processed; pause the simulator first |
-| `--resume-offline` | Resume from an existing checkpoint **after Solara has exited**, processing stored observations only |
-
-For a safe shutdown: request STOP, check that the status reports `PAUSED`, **then** close Solara. To continue analysis later without restarting Mesa:
-
-```bash
-# Run from the same project directory; uses that mode's latest checkpoint
-uv run python silent_listener/silent_listenr.py --resume-offline
-# or
-uv run python continuous_listener/conutinuous_silent_listener.py --resume-offline
-```
-
-Use `--session PATH` if you need to resume a particular session instead of the latest one. Ollama must be available for the LLM to continue. Offline resume does **not** advance the simulation: it processes observations already saved.
-
-### 5. Locate your data
-
-Each listener stores its own timestamped sessions:
-
-```text
-silent_listener/logs/17Nov26_09-00-00/
-continuous_listener/logs/17Nov26_09-00-00/
-    observations.jsonl       # Captured agent states
-    events.jsonl             # Lifecycle and inference events
-    thinking.log             # Readable streamed reasoning
-    decisions.jsonl          # Validated structured answers by round
-    progress.log             # Human-readable activity
-    checkpoint.json          # Resumable inference state
-    status.json              # Current phase and backlog
-    rules.json               # Final report, when available
-```
-
-Timestamps in records and status messages use **`17Nov26 09:00:00`**; session directory names replace the time colons with hyphens. Session data are intentionally not committed to Git.
-
-The observer can display phases such as `COLLECTING`, `REASONING`, `WRITING_JSON`, `VALIDATING`, `ROUND_COMPLETED`, `PAUSED` and `FINISHED`. A *simulation step* is not the same as an *inference round*: a round advances only after a validated answer is saved.
-
-## Reproducible runs without a GUI
-
-Each project offers a headless Mesa runner:
-
-```bash
-cd boids-observation  # or shelling-observation
-uv run python simulate.py --seed 42 --steps 3000 --out runs/seed42
-```
-
-This produces `observations.jsonl` (externally visible state) and `metrics.jsonl` (ground-truth evaluation measurements). **The headless runner does not itself invoke the LLM.** Schelling may terminate earlier if all agents satisfy its stopping condition.
-
-Keep the random seed, initial conditions, agent population, sampling policy, LLM checkpoint, and inference parameters fixed when comparing experiments.
-
-## Preparing for MultiVeStA
-
-The simulation interfaces are deliberately separated from visualization and LLM inference. Each `SimulationAdapter` exposes:
-
-```python
-reset(seed)
-next()
-eval(observable)
-state()
-```
-
-A JSON Lines subprocess endpoint is provided:
-
-```bash
-uv run python -u bridge.py
-```
-
-It accepts one JSON command per line, for example:
-
-```json
-{"cmd":"reset","seed":42}
-{"cmd":"next"}
-{"cmd":"eval","observable":"polarization"}
-{"cmd":"state"}
-```
-
-Use `polarization` for Boids or `ratio_happy` for Schelling. **This is a Python-side integration point, not a completed MultiVeStA integration**; a corresponding Java-side adapter remains to be implemented. Metrics returned by `eval()` belong to the evaluator, not the blind LLM observer.
-
-## Research workflow and evaluation
-
-The intended experimental sequence is:
-
-1. **Specify ground truth:** document the underlying mechanisms and initialization parameters independently of the LLM.
-2. **Generate observations:** run Mesa with a recorded seed and a single listener mode.
-3. **Collect hypotheses:** retain the raw thinking stream, validated JSON answers, checkpoints, and timing/token metadata.
-4. **Assess discovery:** annotate which rules were identified, which were omitted, and which were invented.
-5. **Compare conditions:** repeat across seeds, environments, sampling policies, and model configurations.
-
-Promising evaluation measures include **rule precision / recall / F1**, **step of first supported discovery**, **hypothesis persistence**, **token cost per correctly recovered rule**, **JSON completion rate**, and **confidence calibration**. These are **proposed analyses, not an automated evaluation suite already included** in this release.
-
-**Methodological boundaries:** a plausible explanation is not proof of causal identification; distinct mechanisms may produce observationally similar traces. Self-reported confidence must not be treated as ground-truth accuracy. The original common prompt is deliberately preserved, although the Schelling payload contains visible A/B group labels in addition to coordinates. Keep these distinctions explicit in any publication.
-
-## Tests and development
-
-Within either environment:
-
-```bash
-uv run --with pytest pytest -q
-```
-
-Modify the simulations and observers independently; neither listener should alter `model.step()` outcomes beyond reading and recording the completed state. Validate changes with fixed-seed runs and tests before comparing model behavior.
-
-## Project status
-
-**Implemented:** two independent Mesa environments; interactive and headless execution; passive block and continuous observation; local Ollama inference; JSON reasoning consolidation; progress monitoring; stop/checkpoint/resume; Python-side `reset / next / eval` bridge.
-
-**Planned:** systematic rule-discovery scoring, experimental baselines, quantitative benchmark reporting, and the Java-side MultiVeStA adapter.
-
-## References
-
-- [Mesa — agent-based modeling in Python](https://mesa.readthedocs.io/)
-- [Mesa Boids example](https://mesa.readthedocs.io/v3.5.2/examples/basic/boid_flockers.html)
-- [Mesa Schelling example](https://mesa.readthedocs.io/v3.5.2/examples/basic/schelling.html)
-- [MultiVeStA](https://github.com/andrea-vandin/MultiVeStA)
-- [Ollama](https://ollama.com/)
+The methodology and claims will be refined through experimentation. Until supported by results, autonomous rule discovery remains a **research hypothesis**, not an established capability.
 
 ---
 
-*Comfortably Dumb examines whether rule discovery can emerge from observation alone—and makes the evidence, limitations, and computational costs inspectable.*
+<p align="center"><em>Sometimes the most interesting agent is the one that never enters the simulation.</em></p>
