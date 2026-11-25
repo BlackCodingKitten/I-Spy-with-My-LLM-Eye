@@ -8,6 +8,10 @@
 # #pip install mesa
 
 import sys
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
 from py4j.java_gateway import JavaGateway, GatewayParameters, CallbackServerParameters
 import numpy as np
 
@@ -27,10 +31,55 @@ class Model_container:
 
 	# Add parameters if necessary for constructor of model
 	def setSimulatorForNewSimulation(self, random_seed):
-		self.innermodel=BoidFlockers(seed=random_seed)	
+	    self.innermodel = BoidFlockers(seed=random_seed)
+	    self.seed = int(random_seed)
+	    self.simulation_id = uuid4().hex
+	    directory = Path(os.environ.get("BOIDS_LOG_DIR", str(Path(__file__).resolve().parent / "boids_logs")))
+	    directory.mkdir(parents=True, exist_ok=True)
+	    self.log_path = directory / f"simulation_{self.simulation_id}.jsonl"
+	    self.previous = {}
+	    self.log_state()
 
 	def performOneStepOfSimulation(self):
-		self.innermodel.step()
+	    self.innermodel.step()
+	    self.log_state()
+
+	def log_state(self):
+	    model = self.innermodel
+	    agents = []
+	    current = {}
+	    for agent in sorted(model.agents, key=lambda a: a.unique_id):
+	        aid = int(agent.unique_id)
+	        position = np.asarray(agent.position).tolist()
+	        previous = self.previous.get(aid)
+	        current[aid] = position
+	        agents.append({
+	            "id": aid,
+	            "position": position,
+	            "previous_position": previous,
+	            "direction": np.asarray(agent.direction).tolist(),
+	            "moved": previous is not None and previous != position,
+	            "speed": float(agent.speed),
+	            "vision": float(agent.vision),
+	            "separation": float(agent.separation),
+	            "cohere_factor": float(agent.cohere_factor),
+	            "separate_factor": float(agent.separate_factor),
+	            "match_factor": float(agent.match_factor),
+	            "neighbor_ids_at_activation": [int(n.unique_id) for n in agent.neighbors],
+	        })
+	    record = {
+	        "simulation_id": self.simulation_id,
+	        "seed": self.seed,
+	        "step": int(model.steps),
+	        "population": len(agents),
+	        "running": bool(model.running),
+	        "space_dimensions": np.asarray(model.space.size).tolist(),
+	        "torus": bool(model.space.torus),
+	        "agents": agents,
+	    }
+	    with self.log_path.open("a", encoding="utf-8") as stream:
+	        stream.write(json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n")
+	    self.previous = current
 
 	def getTime(self):
 		return float(self.innermodel.steps)
