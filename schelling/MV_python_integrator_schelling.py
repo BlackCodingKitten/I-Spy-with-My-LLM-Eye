@@ -8,6 +8,7 @@
 import sys
 import os
 import json
+
 from pathlib import Path
 from uuid import uuid4
 from py4j.java_gateway import JavaGateway, GatewayParameters, CallbackServerParameters
@@ -25,7 +26,7 @@ class Model_container:
 	#If the model requires parameters, add them to the constructor of the model container, and store them so to be used in setSimulatorForNewSimulation.
 	def __init__(self, agentic=False):
 		self.agentic=agentic
-		self.log_dir = Path(os.environ.get("SCHELLING_LOG_DIR", "logs/simulations")).resolve()
+		self.log_dir = Path(os.environ.get("SCHELLING_LOG_DIR", "schelling/simulation_logs/simulations")).resolve()
 		self.log_dir.mkdir(parents=True, exist_ok=True)
 		
 

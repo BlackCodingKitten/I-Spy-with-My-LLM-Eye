@@ -52,9 +52,11 @@ done
 #Logging configuration#
 #######################
 
-mkdir -p "$PWD/logs/$ANALYSIS"
+LOG_ROOT="$PWD/schelling/schelling_logs/$ANALYSIS"
 
-OUTPUT=$(mktemp -d "$PWD/logs/$ANALYSIS/$(date +%Y%m%d_%H%M%S)_XXXXXXXX")
+mkdir -p "$LOG_ROOT"
+
+OUTPUT=$(mktemp -d "$LOG_ROOT/$(date +%Y%m%d_%H%M%S)_XXXXXXXX")
 
 export SCHELLING_LOG_DIR="$OUTPUT/simulations"
 
