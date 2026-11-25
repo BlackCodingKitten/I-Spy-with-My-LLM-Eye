@@ -6,6 +6,10 @@
 #python3 -m pip install py4j
 
 import sys
+import os
+import json
+from pathlib import Path
+from uuid import uuid4
 from py4j.java_gateway import JavaGateway, GatewayParameters, CallbackServerParameters
 
 try:
@@ -21,14 +25,51 @@ class Model_container:
 	#If the model requires parameters, add them to the constructor of the model container, and store them so to be used in setSimulatorForNewSimulation.
 	def __init__(self, agentic=False):
 		self.agentic=agentic
+		self.log_dir = Path(os.environ.get("SCHELLING_LOG_DIR", "logs/simulations")).resolve()
+		self.log_dir.mkdir(parents=True, exist_ok=True)
 		
 
 	# Add parameters if necessary for constructor of model
 	def setSimulatorForNewSimulation(self, random_seed):
-		self.innermodel=Schelling(seed=random_seed)	
+		self.innermodel=Schelling(seed=random_seed)
+		self.seed = int(random_seed)
+		self.simulation_id = uuid4().hex
+		self.log_path = self.log_dir / f"simulation_{self.simulation_id}.jsonl"
+		self.previous_positions = {}
+		self.log_state()	
 
 	def performOneStepOfSimulation(self):
 		self.innermodel.step()
+		self.log_state()
+
+	def log_state(self):
+		m = self.innermodel
+		agents = []
+		positions = {}
+		for agent in sorted(m.agents, key=lambda a: a.unique_id):
+			aid = int(agent.unique_id)
+			position = [int(v) for v in agent.cell.coordinate]
+			previous = self.previous_positions.get(aid)
+			positions[aid] = position
+			agents.append({"id": aid, "type": int(agent.type),
+				"position": position, "previous_position": previous,
+				"happy": bool(agent.happy),
+				"moved": previous is not None and previous != position})
+		population = len(agents)
+		happy = int(m.happy)
+		record = {"simulation_id": self.simulation_id, "seed": self.seed,
+			"step": int(m.steps), "population": population, "happy": happy,
+			"unhappy": population - happy,
+			"avgHappy": happy / population if population else None,
+			"running": bool(m.running),
+			"parameters": {"density": float(m.density), "minority_pc": float(m.minority_pc),
+				"grid_dimensions": [int(v) for v in m.grid.dimensions],
+				"homophily": float(next(iter(m.agents)).homophily) if population else None,
+				"radius": int(next(iter(m.agents)).radius) if population else None},
+			"agents": agents}
+		with self.log_path.open("a", encoding="utf-8") as stream:
+			stream.write(json.dumps(record, separators=(",", ":"), allow_nan=False) + "\n")
+		self.previous_positions = positions
 
 	def getTime(self):
 		return float(self.innermodel.steps)

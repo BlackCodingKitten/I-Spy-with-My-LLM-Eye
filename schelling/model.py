@@ -9,7 +9,7 @@ try:
 	from .agents import SchellingAgent
 except ImportError:
 	# When executed directly: `python schelling/MV_python_integrator_schelling.py`
-	from model import SchellingAgent
+	from agents import SchellingAgent
 
 
 import numpy as np
