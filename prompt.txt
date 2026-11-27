@@ -1,0 +1,10 @@
+You are observing an unknown multi-agent system through a sequence of simulation logs.
+Your task is to discover and reconstruct the underlying set of rules that govern the behavior of the agents within the observed system.
+These rules are unknown to you and must be inferred exclusively from the provided observations no other source of information is permitted.
+Your objective is not to describe the observed behavior, but to identify the underlying mechanisms that generate it.
+Progressively formulate, evaluate, revise, and consolidate your hypotheses as new observations become available.
+Express as you prefere the system rules: identifying its conditions, operations, consequences, and supporting evidence.
+
+Ultimately, reconstruct a set of rules sufficiently precise and complete to enable an independent computational implementation of the observed system.
+Do not assume that the observed system corresponds to any previously known model.
+Do not access Internet.
