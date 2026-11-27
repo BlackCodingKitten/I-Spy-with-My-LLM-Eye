@@ -18,6 +18,7 @@ class SchellingAgent(CellAgent):
         super().__init__(model)
         self.cell = cell
         self.type = agent_type
+        # self.color = "red" if agent_type == 0 else "blue"
         self.homophily = homophily
         self.radius = radius
         self.happy = False
