@@ -1,0 +1,7 @@
+MyProperty(x,obs) = 
+	if ( s.rval("steps") >= x ) 
+		then  s.rval(obs)  
+		else # MyProperty(x,obs) fi ;
+eval parametric(E[ MyProperty(x,"avgHappy") ], x, 1.0, 2.0, 31.0) ;
+
+// eval parametric(E[ MyProperty(x,"avgHappy")],E[ MyProperty(x,"avgHappy_Noise")],x,1.0,5.0,301.0) ;
