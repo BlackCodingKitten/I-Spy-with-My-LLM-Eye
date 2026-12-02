@@ -19,7 +19,7 @@ def _build_structured_outputs(json_schema: dict | None) -> dict:
     if "guided_decoding" in sig:
         from vllm.model_executor.guided_decoding.guided_fields import GuidedDecodingParams
         return {"guided_decoding": GuidedDecodingParams(json=json_schema)}
-    return {}
+    raise RuntimeError("Installed vLLM does not expose supported structured-output configuration")
 
 
 class VllmModel:
@@ -56,6 +56,8 @@ class VllmModel:
         tp = gpu_count if tensor_parallel_size is None else tensor_parallel_size
         if not 1 <= tp <= gpu_count:
             raise ValueError(f"tensor_parallel_size must be between 1 and {gpu_count}")
+        if max_thinking_tokens < 0 or not 0 <= temperature or not 0 < gpu_memory_utilization <= 1:
+            raise ValueError("Invalid thinking, temperature, or GPU memory budget")
         if not 0 < max_tokens < max_model_len:
             raise ValueError("Require 0 < max_tokens < max_model_len")
 

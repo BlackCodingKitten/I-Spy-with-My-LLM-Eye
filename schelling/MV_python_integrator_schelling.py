@@ -15,10 +15,18 @@ from py4j.java_gateway import JavaGateway, GatewayParameters, CallbackServerPara
 
 try:
     # When imported as part of the `schelling` package (e.g., from a notebook).
-    from .model import Schelling
+    from .model import Schelling, SchellingScenario
 except ImportError:
     # When executed directly: `python schelling/MV_python_integrator_schelling.py`
-    from model import Schelling
+    from model import Schelling, SchellingScenario
+
+
+# Also support direct invocation by the Java bridge.
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from spy.mv_support import configuration, optional_number
+from spy.activation import capture_activation_order
 
 
 class Model_container:
@@ -27,31 +35,39 @@ class Model_container:
     # and store them so to be used in setSimulatorForNewSimulation.
     def __init__(self, agentic=False):
         self.agentic = agentic
-        self.log_dir = Path(
-            os.environ.get("SCHELLING_LOG_DIR", "schelling/schelling_logs")
-        ).resolve()
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.agent_cls, self.log_dir, self.overrides = configuration('schelling')
 
     # Add parameters if necessary for constructor of model
     def setSimulatorForNewSimulation(self, random_seed):
-        self.innermodel = Schelling(seed=random_seed)
+        self.innermodel = Schelling(scenario=SchellingScenario(**self.overrides), seed=int(random_seed), agent_cls=self.agent_cls)
+        self.activation_order = []
         self.seed = int(random_seed)
         self.simulation_id = uuid4().hex
         self.log_path = self.log_dir / f"simulation_{self.simulation_id}.jsonl"
         self.previous_positions = {}
+        self.initial_types = {int(a.unique_id): a.type for a in self.innermodel.agents}
         self.log_state()
 
     def performOneStepOfSimulation(self):
-        self.innermodel.step()
+        with capture_activation_order(self.innermodel) as order:
+            self.innermodel.step()
+        self.activation_order = order
         self.log_state()
 
     def log_state(self):
         m = self.innermodel
         agents = []
         positions = {}
+        violations = 0
+        width, height = m.grid.dimensions
         for agent in sorted(m.agents, key=lambda a: a.unique_id):
             aid = int(agent.unique_id)
-            position = [int(v) for v in agent.cell.coordinate]
+            raw = tuple(agent.cell.coordinate)
+            if len(raw) != 2 or not (0 <= raw[0] < width and 0 <= raw[1] < height) or any(v != int(v) for v in raw):
+                violations += 1
+            if aid not in self.initial_types or agent.type != self.initial_types[aid]:
+                violations += 1
+            position = [int(v) for v in raw]
             previous = self.previous_positions.get(aid)
             positions[aid] = position
             agents.append({
@@ -63,22 +79,34 @@ class Model_container:
                 "moved": previous is not None and previous != position,
             })
         population = len(agents)
+        violations += len(positions) - len(set(map(tuple, positions.values())))
+        violations += int(set(positions) != set(self.initial_types))
         happy = int(m.happy)
+        if m.happy != sum(a['happy'] for a in agents):
+            raise ValueError('model.happy counter disagrees with observed agent states')
+        if not population:
+            raise ValueError('Empty population: avgHappy undefined')
+        first = next(iter(m.agents), None)
         record = {
             "simulation_id": self.simulation_id,
             "seed": self.seed,
             "step": int(m.steps),
             "population": population,
+            "activation_order": self.activation_order,
+            "invariant_violation_count": violations,
+            "implementation": "native" if self.agent_cls is None else "inferred",
+            "log_protocol": "traced_seeded_v2",
             "happy": happy,
             "unhappy": population - happy,
-            "avgHappy": happy / population if population else None,
+            "avgHappy": happy / population,
+            "observables": {"avgHappy": happy / population},
             "running": bool(m.running),
             "parameters": {
                 "density": float(m.density),
                 "minority_pc": float(m.minority_pc),
                 "grid_dimensions": [int(v) for v in m.grid.dimensions],
-                "homophily": float(next(iter(m.agents)).homophily) if population else None,
-                "radius": int(next(iter(m.agents)).radius) if population else None,
+                "homophily": optional_number(first, "homophily"),
+                "radius": optional_number(first, "radius", int),
             },
             "agents": agents,
         }

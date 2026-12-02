@@ -5,12 +5,6 @@ A Mesa implementation of Craig Reynolds's Boids flocker model.
 Uses numpy arrays to represent vectors.
 """
 
-import os
-import sys
-
-sys.path.insert(0, os.path.abspath("../../../.."))
-
-
 import numpy as np
 
 from mesa import Model
@@ -50,7 +44,7 @@ class BoidsScenario(Scenario):
 class BoidFlockers(Model):
     """Flocker model class. Handles agent creation, placement and scheduling."""
 
-    def __init__(self, scenario=None, seed=None):
+    def __init__(self, scenario=None, seed=None, *, agent_cls=None):
         """Create a new Boids Flocking model.
 
         Args:
@@ -67,12 +61,15 @@ class BoidFlockers(Model):
         import random
         random.seed(seed)
         np.random.seed(seed)
-        rng= np.random.default_rng()
+        rng = np.random.default_rng(seed)
         #
         if scenario is None:
             scenario = BoidsScenario()
-            scenario.rng = rng
-        super().__init__(scenario=scenario,rng=rng)    
+        scenario.rng = rng
+        if agent_cls is None:
+            super().__init__(scenario=scenario, rng=rng)
+        else:
+            super().__init__(rng=rng)    
         #
         self.random.seed(seed)
         #end added
@@ -94,19 +91,19 @@ class BoidFlockers(Model):
             self.rng.random(size=(scenario.population_size, 2)) * self.space.size
         )
         directions = self.rng.uniform(-1, 1, size=(scenario.population_size, 2))
-        Boid.create_agents(
-            self,
-            scenario.population_size,
-            self.space,
-            position=positions,
-            direction=directions,
-            cohere=scenario.cohere,
-            separate=scenario.separate,
-            match=scenario.match,
-            speed=scenario.speed,
-            vision=scenario.vision,
-            separation=scenario.separation,
-        )
+        if agent_cls is None:
+            Boid.create_agents(self, scenario.population_size, self.space,
+                position=positions, direction=directions, cohere=scenario.cohere,
+                separate=scenario.separate, match=scenario.match, speed=scenario.speed,
+                vision=scenario.vision, separation=scenario.separation)
+        else:
+            # Explicit construction avoids passing any native behavioral parameters.
+            for position, direction in zip(positions, directions):
+                agent_cls(self, self.space, position.copy(), direction.copy())
+            if len(self.agents) != len(positions) or not np.array_equal(
+                    np.asarray([a.position for a in self.agents]), positions) or not np.array_equal(
+                    np.asarray([a.direction for a in self.agents]), directions):
+                raise ValueError("Reconstructed constructor changed the supplied initial position/direction")
 
         # For tracking statistics
         self.average_heading = None
@@ -151,3 +148,4 @@ class BoidFlockers(Model):
     def predator_encounter_event(self):
         for agent in self.agents:
             agent.cohere_factor=0-agent.cohere_factor
+

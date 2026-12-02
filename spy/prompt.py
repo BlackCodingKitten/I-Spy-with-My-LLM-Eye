@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from pathlib import Path
 from collections.abc import Iterator
@@ -62,6 +63,9 @@ Avoid redundant or equivalent rules.
 
 Do not assume that the system corresponds to a known model.
 Do not invent observations, attributes, or parameters.
+Agent IDs identify trajectories, not behavioral causes; do not infer a target from a final position.
+Check quoted step/agent references and actual values against the tables.
+Prefer testable transition conditions over narrative summaries.
 Do not access the internet.
 
 Your ultimate objective is to reconstruct rules sufficiently
@@ -90,21 +94,21 @@ RULE_JSON_SCHEMA = {
     "properties": {
         "rules": {
             "type": "array",
-            "maxItems": 15,
+            "maxItems": 30,
             "items": {
                 "type": "object",
                 "properties": {
                     "rule_id": {"type": "string", "minLength": 1, "maxLength": 32},
-                    "description": {"type": "string", "maxLength": 450},
-                    "formalization": {"type": "string", "maxLength": 450},
+                    "description": {"type": "string", "maxLength": 1500},
+                    "formalization": {"type": "string", "maxLength": 1500},
                     "supporting_evidence": {
                         "type": "array",
-                        "items": {"type": "string", "maxLength": 240},
+                        "items": {"type": "string", "maxLength": 1000},
                         "maxItems": 2,
                     },
                     "contradicting_evidence": {
                         "type": "array",
-                        "items": {"type": "string", "maxLength": 240},
+                        "items": {"type": "string", "maxLength": 1000},
                         "maxItems": 2,
                     },
                     "status": {
@@ -125,13 +129,13 @@ RULE_JSON_SCHEMA = {
         },
         "undetermined_aspects": {
             "type": "array",
-            "maxItems": 10,
-            "items": {"type": "string", "maxLength": 240},
+            "maxItems": 30,
+            "items": {"type": "string", "maxLength": 1000},
         },
         "rejected_rules": {
             "type": "array",
-            "maxItems": 10,
-            "items": {"type": "string", "maxLength": 240},
+            "maxItems": 30,
+            "items": {"type": "string", "maxLength": 1000},
         },
     },
     "required": ["rules", "undetermined_aspects", "rejected_rules"],
@@ -143,6 +147,9 @@ Preserve the exact class name, base class, and all method signatures defined in 
 Implement all required state attributes and external synchronization contracts documented in the skeleton docstring.
 You may define private helper methods or internal instance attributes if needed by the inferred rules, without altering any public signature or required attribute.
 Use self.random (or self.model.rng for numpy arrays) for any stochastic choice instead of importing the global random module.
+Do not use hidden parameters or retrieve ground-truth source, files, scenario internals, or test data.
+Do not assume external components initialize any private state. Initialize it yourself from allowed inputs, or explicitly leave the implementation incomplete.
+Preserve the distinction between supported hypotheses and documented assumptions; never silently fill in the original mechanism.
 Do not assume a known model or invent unsupported external environment APIs.
 Where an implementation choice is unavoidable because the specification is incomplete, document the assumption in a concise code comment.
 Return only the complete Python source code, without Markdown fences."""
@@ -154,8 +161,8 @@ def _natural_sort_key(path: Path) -> list[int | str]:
     return [int(part) if part.isdigit() else part for part in re.split(r'(\d+)', path.name)]
 
 
-def get_simulations(system: str) -> list[Path]:
-    directory = SIMULATION_DIRS[system]
+def get_simulations(system: str, data_dir: Path | None = None) -> list[Path]:
+    directory = Path(data_dir) if data_dir is not None else SIMULATION_DIRS[system]
     if not directory.is_dir():
         raise FileNotFoundError(directory)
     files = sorted(
@@ -177,6 +184,8 @@ def load_simulation(path: Path) -> dict:
             if not line.strip():
                 continue
             record = json.loads(line)
+            if record.get('implementation') == 'inferred':
+                raise ValueError(f'{path}: reconstructed trajectory is not valid inference input')
             step = record['step']
             if step != len(states):
                 raise ValueError(f'{path}: expected step {len(states)}, got {step}')
@@ -190,7 +199,14 @@ def load_simulation(path: Path) -> dict:
             elif current_dimensions != dimensions or record.get('torus') != torus:
                 raise ValueError(f'{path}: changing space metadata')
             agents = []
+            ids = set()
             for agent in record['agents']:
+                if agent["id"] in ids:
+                    raise ValueError(f"{path}: duplicate agent ID at step {step}")
+                ids.add(agent["id"])
+                for key in ("position", "direction"):
+                    if key in agent and (len(agent[key]) != 2 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in agent[key])):
+                        raise ValueError(f"{path}: invalid {key} at step {step}")
                 observed = {'id': agent['id'], 'position': agent['position']}
                 observed.update({k: agent[k] for k in AGENT_FIELDS[2:] if k in agent})
                 agents.append(observed)
@@ -222,66 +238,14 @@ def strip_code_fences(text: str) -> str:
 
 
 def _clean_json_text(text: str) -> str:
-    """Strip fences, extract JSON object, and escape stray LaTeX backslashes."""
-    cleaned = strip_code_fences(text)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        cleaned = cleaned[start : end + 1]
-    cleaned = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', cleaned)
-    cleaned = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', cleaned)
-    return cleaned
+    """Remove an optional code fence; malformed JSON must be retried, not rewritten."""
+    return strip_code_fences(text)
 
 
-def _truncate_str(value: object, max_len: int) -> str:
-    text = value if isinstance(value, str) else compact_json(value)
-    if len(text) <= max_len:
-        return text
-    return text[: max_len - 3].rstrip() + "..."
-
-
-def compact_rules(
-    rules: dict,
-    *,
-    max_evidence: int = 2,
-    max_str_len: int = 240,
-    max_rejected: int = 10,
-    max_undetermined: int = 10,
-) -> dict:
-    """Bound rule specification fields to schema limits."""
-    compacted_active = []
-    for rule in rules.get('rules', [])[:15]:
-        compacted_active.append({
-            'rule_id': str(rule['rule_id'])[:32],
-            'description': _truncate_str(rule.get('description', ''), 450),
-            'formalization': _truncate_str(rule.get('formalization', ''), 450),
-            'supporting_evidence': [
-                _truncate_str(ev, max_str_len)
-                for ev in rule.get('supporting_evidence', [])[-max_evidence:]
-            ],
-            'contradicting_evidence': [
-                _truncate_str(ev, max_str_len)
-                for ev in rule.get('contradicting_evidence', [])[-max_evidence:]
-            ],
-            'status': rule.get('status', 'candidate'),
-        })
-    return {
-        'rules': compacted_active,
-        'undetermined_aspects': [
-            _truncate_str(item, max_str_len)
-            for item in rules.get('undetermined_aspects', [])[-max_undetermined:]
-        ],
-        'rejected_rules': [
-            _truncate_str(item, max_str_len)
-            for item in rules.get('rejected_rules', [])[-max_rejected:]
-        ],
-    }
-
-
-def _format_cell(value: object, float_decimals: int = 4) -> str:
+def _format_cell(value: object, float_decimals: int | None = None) -> str:
     if value is None:
         return ''
-    if isinstance(value, float):
+    if isinstance(value, float) and float_decimals is not None:
         rounded = round(value, float_decimals)
         if rounded == 0.0:
             rounded = 0.0
@@ -332,7 +296,7 @@ def _extract_static_and_dynamic(simulation: dict) -> tuple[list[str], dict[objec
     return static_keys, static_by_id, dynamic_keys
 
 
-def simulation_to_table(simulation: dict, *, float_decimals: int = 4) -> str:
+def simulation_to_table(simulation: dict, *, float_decimals: int | None = None) -> str:
     """Represent observable states compactly, deduplicating invariant attributes."""
     states = simulation['states']
     static_keys, static_by_id, dynamic_keys = _extract_static_and_dynamic(simulation)
@@ -361,6 +325,7 @@ def simulation_to_table(simulation: dict, *, float_decimals: int = 4) -> str:
             lines.append(f'{field}: {compact_json(simulation[field])}')
 
     if static_keys:
+        lines.append('Values in static_columns are constant only within this supplied section; do not assume permanent invariance.')
         lines.append('static_columns: ' + ','.join(['id', *static_keys]))
         for aid in sorted(static_by_id):
             row = [aid, *(static_by_id[aid][k] for k in static_keys)]
@@ -390,7 +355,7 @@ def build_multi_simulation_messages(
     sections = []
     for sim_label, sim_data in simulations:
         sections.append(
-            f"=== {sim_label} (total_steps: {len(sim_data['states'])}) ===\n"
+            f"=== {sim_label} (recorded_states: {len(sim_data['states'])}; first_step: {sim_data['states'][0]['step']}; last_step: {sim_data['states'][-1]['step']}) ===\n"
             + simulation_to_table(sim_data)
         )
 
@@ -400,9 +365,9 @@ Analyze all simulations above jointly and synthesize a unified rule specificatio
 1. For each simulation, inspect how mutable attributes and positions evolve from step t to step t+1.
 2. Check whether state changes or movements correlate with:
    - the agent's own mutable attributes at step t, and
-   - the local neighborhood of other agents around (x, y) at step t (test small discrete radii r=1,2 or continuous Euclidean radii).
+   - the local neighborhood of other agents around (x, y) at step t (test plausible distances consistent with the observed space topology).
 3. Compare agents of the same static type that behave differently within the same step to avoid confounding static attributes with dynamic conditions.
-4. Keep internal reasoning focused on 3-4 representative transition examples across simulations rather than enumerating every row.
+4. Test candidate conditions against contrasting transitions across simulations; report only representative evidence, not an exhaustive listing.
 5. Write mathematical expressions without raw LaTeX backslashes.
 
 Return the rule specification as a JSON object with keys: rules, undetermined_aspects, rejected_rules.
@@ -422,7 +387,7 @@ Return the rule specification as a JSON object with keys: rules, undetermined_as
         {
             "role": "user",
             "content": (
-                f"Total independent simulations provided: {len(simulations)}\n\n"
+                f"Total trajectory sections provided (sections with the same SIM ID belong to one simulation; repeated boundary states are not independent evidence): {len(simulations)}\n\n"
                 + "\n\n".join(sections)
                 + "\n\nTASK:\n"
                 + task
@@ -439,10 +404,12 @@ def partition_simulations_into_batches(
     max_sims_per_batch: int | None = None,
     safety_margin: int = 512,
 ) -> Iterator[tuple[int, list[Path], list[dict[str, str]], int]]:
-    """Yield disjoint batches covering 100% of sim_paths without truncating any trajectory."""
+    """Cover every trajectory, splitting oversized ones with one-state overlap."""
     hard_budget = model.max_model_len - model.max_tokens - safety_margin
     if hard_budget <= 0:
         raise ValueError("Invalid model token budget")
+    if max_batch_tokens <= 0 or (max_sims_per_batch is not None and max_sims_per_batch <= 0):
+        raise ValueError("Batch limits must be positive")
     soft_budget = min(max_batch_tokens, hard_budget)
 
     current_items: list[tuple[str, dict]] = []
@@ -482,9 +449,31 @@ def partition_simulations_into_batches(
         solo_msgs = build_multi_simulation_messages(solo_items)
         solo_tokens = model.count_tokens(solo_msgs)
         if solo_tokens > hard_budget:
-            raise ValueError(
-                f"Single simulation {path.name} requires {solo_tokens} tokens > hard budget {hard_budget}"
-            )
+            states = sim_data['states']
+            start = 0
+            while start < len(states):
+                minimum = min(2, len(states) - start)
+                lo, hi = start + minimum, len(states)
+                best = None
+                while lo <= hi:
+                    stop = (lo + hi) // 2
+                    part = dict(sim_data, states=states[start:stop])
+                    msgs = build_multi_simulation_messages([(label, part)])
+                    tokens = model.count_tokens(msgs)
+                    if tokens <= hard_budget:
+                        best = (stop, msgs, tokens)
+                        lo = stop + 1
+                    else:
+                        hi = stop - 1
+                if best is None:
+                    raise ValueError(f"Minimum trajectory window does not fit: {path.name}, step {start}")
+                stop, msgs, tokens = best
+                batch_idx += 1
+                yield batch_idx, [path], msgs, tokens
+                if stop == len(states):
+                    break
+                start = stop - 1
+            continue
         current_items = solo_items
         current_paths = [path]
         current_messages = solo_msgs
@@ -505,15 +494,15 @@ def build_reduce_messages(
     """Build a bounded Reduce prompt to consolidate independent batch rule hypotheses."""
     blocks = []
     for label, rset in labeled_rule_sets:
-        blocks.append(f"=== {label} ===\n{compact_json(compact_rules(rset))}")
+        blocks.append(f"=== {label} ===\n{compact_json(rset)}")
 
     task = f"""
 You are performing hierarchical rule consolidation (Reduce Level {level}, Group {group_idx}).
-Above are {len(labeled_rule_sets)} independent rule extractions inferred from disjoint subsets of simulations from the SAME unknown multi-agent system.
+Above are {len(labeled_rule_sets)} rule extractions inferred from batches of observations from the SAME unknown multi-agent system. Batches can include adjacent windows of the same simulation; do not treat these as independent replications. You do not have the raw observations here; do not claim to have checked them. Preserve source evidence verbatim where possible.
 
 Synthesize a single unified, clean rule specification following these rules:
 1. Merge equivalent or overlapping rules that describe the same causal mechanism across batches.
-2. Promote rules consistently supported across multiple batches to status "supported" (or "revised" if refined to resolve edge cases).
+2. Repetition is not independent verification. Preserve candidate status unless cited evidence supports the mechanism; distinguish claimed support from verified observations. Do not invent references or reinterpret missing evidence as confirmation.
 3. If counterexamples or contradictions in one batch falsify a hypothesis from another batch, discard or move the falsified hypothesis to rejected_rules.
 4. Eliminate redundant rules, data-serialization artifacts, and pure mathematical identities.
 5. Keep genuinely unidentifiable thresholds or mechanisms in undetermined_aspects rather than guessing.
@@ -554,6 +543,8 @@ def partition_rule_sets_into_groups(
     hard_budget = model.max_model_len - model.max_tokens - safety_margin
     if hard_budget <= 0:
         raise ValueError("Invalid model token budget")
+    if max_reduce_tokens <= 0 or max_sets_per_group < 2:
+        raise ValueError("Reduce must allow at least two rule sets")
     soft_budget = min(max_reduce_tokens, hard_budget)
 
     current_items: list[tuple[str, dict]] = []
@@ -567,7 +558,7 @@ def partition_rule_sets_into_groups(
                 candidate = [*current_items, item]
                 cand_msgs = build_reduce_messages(candidate, level=level, group_idx=group_idx + 1)
                 cand_tokens = model.count_tokens(cand_msgs)
-                if cand_tokens <= soft_budget:
+                if cand_tokens <= soft_budget or (len(current_items) == 1 and cand_tokens <= hard_budget):
                     current_items = candidate
                     current_messages = cand_msgs
                     current_tokens = cand_tokens
@@ -614,69 +605,45 @@ def parse_and_normalize_rules(response: str) -> dict:
     if 'rules' not in rules or not isinstance(rules['rules'], list):
         raise ValueError('Invalid rule response structure: missing rules list')
 
-    rules.setdefault('undetermined_aspects', [])
-    rules.setdefault('rejected_rules', [])
-    if not isinstance(rules['undetermined_aspects'], list) or not isinstance(rules['rejected_rules'], list):
+    if not isinstance(rules.get('undetermined_aspects'), list) or not isinstance(rules.get('rejected_rules'), list):
         raise ValueError('Invalid rule response structure: top-level fields must be lists')
 
+    if set(rules) != {'rules', 'undetermined_aspects', 'rejected_rules'}:
+        raise ValueError('Unexpected rule specification keys')
     ids = set()
-    normalized_active = []
-    extra_rejected = [
-        item if isinstance(item, str) else compact_json(item)
-        for item in rules['rejected_rules']
-    ]
-
-    for idx, raw_rule in enumerate(rules['rules'], 1):
-        if not isinstance(raw_rule, dict):
-            raise ValueError('Invalid active rule structure')
-
-        rule_id = str(raw_rule.get('rule_id') or f'R{idx:03d}').strip()
-        if rule_id in ids:
-            rule_id = f'{rule_id}_{idx}'
-
-        description = raw_rule.get('description', '')
-        formalization = raw_rule.get('formalization', '')
-        if not isinstance(description, str):
-            description = compact_json(description)
-        if not isinstance(formalization, str):
-            formalization = compact_json(formalization)
-
-        supp = raw_rule.get('supporting_evidence', [])
-        contr = raw_rule.get('contradicting_evidence', [])
-        if isinstance(supp, str):
-            supp = [supp] if supp else []
-        if isinstance(contr, str):
-            contr = [contr] if contr else []
-        if not isinstance(supp, list) or not isinstance(contr, list):
-            raise ValueError('Invalid rule evidence')
-
-        status = str(raw_rule.get('status', 'candidate')).strip().lower()
-        ids.add(rule_id)
-
-        if status == 'rejected':
-            extra_rejected.append(f"{rule_id}: {description}")
-            continue
-        if status not in ('candidate', 'supported', 'revised'):
-            status = 'candidate'
-
-        normalized_active.append({
-            'rule_id': rule_id,
-            'description': description,
-            'formalization': formalization,
-            'supporting_evidence': [
-                ev if isinstance(ev, str) else compact_json(ev) for ev in supp
-            ],
-            'contradicting_evidence': [
-                ev if isinstance(ev, str) else compact_json(ev) for ev in contr
-            ],
-            'status': status,
-        })
-
-    return compact_rules({
-        'rules': normalized_active,
-        'undetermined_aspects': rules['undetermined_aspects'],
-        'rejected_rules': extra_rejected,
-    })
+    for rule in rules['rules']:
+        if not isinstance(rule, dict) or set(rule) != set(RULE_FORMAT['rules'][0]):
+            raise ValueError('Invalid rule fields')
+        rid = rule['rule_id']
+        if not isinstance(rid, str) or not rid.strip() or rid in ids:
+            raise ValueError('Empty or duplicate rule ID')
+        ids.add(rid)
+        for field in ('description', 'formalization'):
+            if not isinstance(rule[field], str) or not rule[field].strip():
+                raise ValueError(f'Empty or invalid {field}: {rid}')
+        for field in ('supporting_evidence', 'contradicting_evidence'):
+            if not isinstance(rule[field], list) or not all(isinstance(v, str) and v.strip() for v in rule[field]):
+                raise ValueError(f'Invalid evidence: {rid}')
+        if rule['status'] not in ('candidate', 'supported', 'revised'):
+            raise ValueError(f'Invalid rule status: {rid}')
+        if rule['status'] == 'supported' and not rule['supporting_evidence']:
+            raise ValueError(f'Supported rule lacks cited evidence: {rid}')
+    for field in ('undetermined_aspects', 'rejected_rules'):
+        if not all(isinstance(v, str) and v.strip() for v in rules[field]):
+            raise ValueError(f'Invalid {field}')
+    for field in ("rules", "undetermined_aspects", "rejected_rules"):
+        if len(rules[field]) > RULE_JSON_SCHEMA["properties"][field]["maxItems"]:
+            raise ValueError(f"Too many entries: {field}")
+    for rule in rules["rules"]:
+        for field, spec in RULE_JSON_SCHEMA["properties"]["rules"]["items"]["properties"].items():
+            if "maxLength" in spec and len(rule[field]) > spec["maxLength"]:
+                raise ValueError(f"Rule field too long: {field}")
+            if "maxItems" in spec and (len(rule[field]) > spec["maxItems"] or any(len(v) > spec["items"]["maxLength"] for v in rule[field])):
+                raise ValueError(f"Evidence exceeds format bounds: {field}")
+    for field in ("undetermined_aspects", "rejected_rules"):
+        if any(len(v) > RULE_JSON_SCHEMA["properties"][field]["items"]["maxLength"] for v in rules[field]):
+            raise ValueError(f"Rule field too long: {field}")
+    return rules
 
 
 def save_rules(response: str, output_dir: Path, simulation_number: int) -> dict:

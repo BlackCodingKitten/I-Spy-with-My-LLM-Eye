@@ -38,7 +38,7 @@ class SchellingScenario(Scenario):
 class Schelling(Model):
     """Model class for the Schelling segregation model."""
 
-    def __init__(self, scenario=None, seed=None, agentic=False):
+    def __init__(self, scenario=None, seed=None, agentic=False, *, agent_cls=None):
         """Create a new Schelling model.
 
         Args:
@@ -50,11 +50,15 @@ class Schelling(Model):
 
         random.seed(seed)
         np.random.seed(seed)
-        rng = np.random.default_rng()
+        rng = np.random.default_rng(seed)
         if scenario is None:
             scenario = SchellingScenario()
         scenario.rng = rng
-        super().__init__(scenario=scenario, rng=rng)
+        if agent_cls is None:
+            super().__init__(scenario=scenario, rng=rng)
+        else:
+            # Do not expose the original behavioral Scenario to reconstructed code.
+            super().__init__(rng=rng)
         self.random.seed(seed)
 
         # Model parameters
@@ -89,19 +93,27 @@ class Schelling(Model):
         )
 
         # Create agents and place them on the grid
+        layout = []
         for cell in self.grid.all_cells:
             if self.random.random() < self.density:
                 agent_type = 1 if self.random.random() < scenario.minority_pc else 0
-                SchellingAgent(
-                    self,
-                    cell,
-                    agent_type,
-                    homophily=scenario.homophily,
-                    radius=scenario.radius,
-                )
+                layout.append((cell, agent_type))
+        for cell, agent_type in layout:
+            if agent_cls is None:
+                SchellingAgent(self, cell, agent_type,
+                               homophily=scenario.homophily, radius=scenario.radius)
+            else:
+                agent_cls(self, cell, agent_type)
 
+        if agent_cls is not None:
+            expected = [(tuple(cell.coordinate), kind) for cell, kind in layout]
+            actual = [(tuple(a.cell.coordinate), a.type) for a in self.agents]
+            if actual != expected:
+                raise ValueError("Reconstructed constructor changed the supplied initial layout/type")
         # Collect initial state
         self.agents.do("assign_state")
+        if agent_cls is not None and [(tuple(a.cell.coordinate), a.type) for a in self.agents] != expected:
+            raise ValueError("assign_state changed the initial layout/type")
         self.datacollector.collect(self)
 
     def step(self):
