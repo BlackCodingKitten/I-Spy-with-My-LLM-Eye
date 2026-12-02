@@ -1,0 +1,5 @@
+{
+  "attempt": 1,
+  "success": false,
+  "error": "Incomplete generation: length (prompt=18255, completion=16384/16384, tail='Agent 65: F -> F.\\nAgent 66: F -> F.\\nAgent 67: T -> T.\\nAgent 68: T -> T.\\nAgent 69: F -> T.\\nAgent 70: F -> T.\\nAgent 71: F -> T.\\nAgent 72: F -> F.\\nAgent 73: F -> F')"
+}

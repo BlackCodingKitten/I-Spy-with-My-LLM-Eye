@@ -1,0 +1,7 @@
+{
+  "prompt_tokens": 18255,
+  "completion_tokens": 3031,
+  "budget_tokens": 16384,
+  "thinking_budget": 1536,
+  "finish_reason": "stop"
+}

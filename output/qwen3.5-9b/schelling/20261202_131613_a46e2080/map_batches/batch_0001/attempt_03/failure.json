@@ -1,0 +1,5 @@
+{
+  "attempt": 3,
+  "success": false,
+  "error": "Installed vLLM does not expose supported structured-output configuration"
+}

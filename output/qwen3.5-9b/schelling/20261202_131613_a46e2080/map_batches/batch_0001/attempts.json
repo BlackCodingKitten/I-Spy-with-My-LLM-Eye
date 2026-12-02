@@ -1,0 +1,32 @@
+[
+  {
+    "attempt": 1,
+    "success": false,
+    "error": "Incomplete generation: length (prompt=18255, completion=16384/16384, tail='Agent 65: F -> F.\\nAgent 66: F -> F.\\nAgent 67: T -> T.\\nAgent 68: T -> T.\\nAgent 69: F -> T.\\nAgent 70: F -> T.\\nAgent 71: F -> T.\\nAgent 72: F -> F.\\nAgent 73: F -> F')",
+    "usage": {
+      "prompt_tokens": 18255,
+      "completion_tokens": 16384,
+      "budget_tokens": 16384,
+      "thinking_budget": 3072,
+      "finish_reason": "length"
+    }
+  },
+  {
+    "attempt": 2,
+    "success": false,
+    "error": "Invalid evidence: R001",
+    "usage": {
+      "prompt_tokens": 18255,
+      "completion_tokens": 3031,
+      "budget_tokens": 16384,
+      "thinking_budget": 1536,
+      "finish_reason": "stop"
+    }
+  },
+  {
+    "attempt": 3,
+    "success": false,
+    "error": "Installed vLLM does not expose supported structured-output configuration",
+    "usage": null
+  }
+]

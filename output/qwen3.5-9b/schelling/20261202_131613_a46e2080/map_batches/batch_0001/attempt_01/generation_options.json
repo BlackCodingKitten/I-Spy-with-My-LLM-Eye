@@ -1,0 +1,5 @@
+{
+  "enable_thinking": true,
+  "max_thinking_tokens": 3072,
+  "json_schema": null
+}

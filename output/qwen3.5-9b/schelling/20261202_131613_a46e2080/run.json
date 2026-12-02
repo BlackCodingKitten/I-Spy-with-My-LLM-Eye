@@ -1,0 +1,155 @@
+{
+  "protocol": "hierarchical_map_reduce_v2",
+  "status": "failed",
+  "model_id": "Qwen/Qwen3.5-9B",
+  "system": "schelling",
+  "data_dir": null,
+  "candidate_simulations": [
+    "simulation_00b6fff382d746809a5f3e9a6d954922.jsonl",
+    "simulation_0b18e44cec734bbba975eaa24852c104.jsonl",
+    "simulation_00e107c1daab4d06a53e8d4b8e21fce8.jsonl",
+    "simulation_1c17ce59b4154255a1adf4b6672944ce.jsonl",
+    "simulation_3b463f93d9224fd391f81ff81ff9f04e.jsonl",
+    "simulation_5a8ebe7e13dc4b2abd8fd5e9f226b984.jsonl",
+    "simulation_5a91b3fd11384b2b9bcaaf7f067bb160.jsonl",
+    "simulation_5d5ed1a7ded94811837e4af4ee03471a.jsonl",
+    "simulation_5db0cbad882a4cf892d764f1f6708abf.jsonl",
+    "simulation_5ec39fc9876546c1bcf99509613157c6.jsonl",
+    "simulation_7a1718279c014f62b01506073ac17d77.jsonl",
+    "simulation_7f0213da5f4c471a9fdfcff30a864ca3.jsonl",
+    "simulation_8b738983cebe4e7c9f6e6566ae5e7932.jsonl",
+    "simulation_9c815308433043b1af445de19cc45a53.jsonl",
+    "simulation_9deea97a8ab34ca1a31db8735f5befce.jsonl"
+  ],
+  "included_simulations": [],
+  "observation_manifest": [
+    {
+      "name": "simulation_00b6fff382d746809a5f3e9a6d954922.jsonl",
+      "sha256": "fbdcfb0fa6051d160776d6ab9ee7ca820dfb22f4f4db2741f63111d8fe248d94",
+      "seed": 1844343921,
+      "states": 14,
+      "label": "SIM_0001"
+    },
+    {
+      "name": "simulation_0b18e44cec734bbba975eaa24852c104.jsonl",
+      "sha256": "65cccdb757e7c3b78e8799b010ede2df18df0d1385ea08b211d2619be69a452f",
+      "seed": 1512806016,
+      "states": 14,
+      "label": "SIM_0002"
+    },
+    {
+      "name": "simulation_00e107c1daab4d06a53e8d4b8e21fce8.jsonl",
+      "sha256": "8d0a8a1d4741a8f7a15a86405fdc51cbf4f1e2c9c1cb4031c8de185b8ddc4906",
+      "seed": 153835187,
+      "states": 32,
+      "label": "SIM_0003"
+    },
+    {
+      "name": "simulation_1c17ce59b4154255a1adf4b6672944ce.jsonl",
+      "sha256": "3010be747971daa0aa64a426d3582204249bf85dfe2aad99b10606d8437864d9",
+      "seed": 1928116050,
+      "states": 32,
+      "label": "SIM_0004"
+    },
+    {
+      "name": "simulation_3b463f93d9224fd391f81ff81ff9f04e.jsonl",
+      "sha256": "833eabe76249a084eba79bdfd3ab41d7144eab2416e208d431052a67e8975cf7",
+      "seed": 739378060,
+      "states": 32,
+      "label": "SIM_0005"
+    },
+    {
+      "name": "simulation_5a8ebe7e13dc4b2abd8fd5e9f226b984.jsonl",
+      "sha256": "1acbbb6611ba79802bc31dc3757f2b162ca5100b5ba1b7123c0106192414e3f7",
+      "seed": 1056151658,
+      "states": 32,
+      "label": "SIM_0006"
+    },
+    {
+      "name": "simulation_5a91b3fd11384b2b9bcaaf7f067bb160.jsonl",
+      "sha256": "3f65bcb860ca8a938ef973a3872d08d6111500c042f1bfd9c9992a6cc18bbe25",
+      "seed": 112654620,
+      "states": 14,
+      "label": "SIM_0007"
+    },
+    {
+      "name": "simulation_5d5ed1a7ded94811837e4af4ee03471a.jsonl",
+      "sha256": "29ac91e9190d8295ead4d0b8fb19b9554d9f00368abd67dd8d5b6c5dce885dfc",
+      "seed": 316958183,
+      "states": 14,
+      "label": "SIM_0008"
+    },
+    {
+      "name": "simulation_5db0cbad882a4cf892d764f1f6708abf.jsonl",
+      "sha256": "8371bd13fa31f73d7f79fafcc888e4d3a77f4fea93e1df3292d057be286e137c",
+      "seed": 462428040,
+      "states": 32,
+      "label": "SIM_0009"
+    },
+    {
+      "name": "simulation_5ec39fc9876546c1bcf99509613157c6.jsonl",
+      "sha256": "8fc2ecad7367aa38caf093ce0fa0f19d289021dd72260c967fbfc9096a4904e9",
+      "seed": 1084395638,
+      "states": 32,
+      "label": "SIM_0010"
+    },
+    {
+      "name": "simulation_7a1718279c014f62b01506073ac17d77.jsonl",
+      "sha256": "a8cfaa95ff0e6d60257708f45cd93e34610127f1487a255bc527b4c2f72ed2ab",
+      "seed": 1552146434,
+      "states": 14,
+      "label": "SIM_0011"
+    },
+    {
+      "name": "simulation_7f0213da5f4c471a9fdfcff30a864ca3.jsonl",
+      "sha256": "c294af8587d7e5aa3d7fe95f5673efc6ef6ab60f774dd6e9b6b464ea0a8ffa38",
+      "seed": 1111233674,
+      "states": 14,
+      "label": "SIM_0012"
+    },
+    {
+      "name": "simulation_8b738983cebe4e7c9f6e6566ae5e7932.jsonl",
+      "sha256": "00bcbc8fe9122d33490d006c3c1c23701106b9ec35b4ce40f66b8fb066f23f3c",
+      "seed": 846385604,
+      "states": 32,
+      "label": "SIM_0013"
+    },
+    {
+      "name": "simulation_9c815308433043b1af445de19cc45a53.jsonl",
+      "sha256": "78e7be8b97c5a51d888d25166a0cfc164b649cd72572c507f85a5e3d060d3a1c",
+      "seed": 2136779900,
+      "states": 32,
+      "label": "SIM_0014"
+    },
+    {
+      "name": "simulation_9deea97a8ab34ca1a31db8735f5befce.jsonl",
+      "sha256": "55a8b0e7f241d8a9e9a7ea57a868e1259988fac531325e892b26d2a92879e394",
+      "seed": 565025614,
+      "states": 32,
+      "label": "SIM_0015"
+    }
+  ],
+  "reserved_test_simulations": [],
+  "max_batch_tokens": 28000,
+  "max_sims_per_batch": null,
+  "seed": 42,
+  "temperature": 0.6,
+  "max_model_len": 65536,
+  "max_tokens": 16384,
+  "max_thinking_tokens": 3072,
+  "gpu_memory_utilization": 0.8,
+  "dtype": "bfloat16",
+  "top_p": 0.95,
+  "repetition_penalty": 1.05,
+  "observation_float_decimals": null,
+  "skeleton_sha256": "d7f3edcb3d142985bec9ade4c8316942ff6f818ff66cf83ebadd4df653a4ad0b",
+  "prompt_sha256": "f99670ae7d6e174101a20047d057d86fb18145ccff99c1cc5d0b95998e4bca8a",
+  "package_versions": {
+    "vllm": "0.34.0",
+    "torch": "2.15.0",
+    "transformers": "5.24.1",
+    "mesa": "3.5.4",
+    "numpy": "2.3.5"
+  },
+  "error": "RuntimeError: All JSON inference attempts failed"
+}

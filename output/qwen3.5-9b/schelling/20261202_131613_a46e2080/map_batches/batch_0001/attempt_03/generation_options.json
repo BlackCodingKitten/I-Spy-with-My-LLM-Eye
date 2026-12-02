@@ -1,0 +1,86 @@
+{
+  "enable_thinking": false,
+  "max_thinking_tokens": 0,
+  "json_schema": {
+    "type": "object",
+    "properties": {
+      "rules": {
+        "type": "array",
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "properties": {
+            "rule_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 1500
+            },
+            "formalization": {
+              "type": "string",
+              "maxLength": 1500
+            },
+            "supporting_evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "maxItems": 2
+            },
+            "contradicting_evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "maxItems": 2
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "candidate",
+                "supported",
+                "revised"
+              ]
+            }
+          },
+          "required": [
+            "rule_id",
+            "description",
+            "formalization",
+            "supporting_evidence",
+            "contradicting_evidence",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "undetermined_aspects": {
+        "type": "array",
+        "maxItems": 30,
+        "items": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "rejected_rules": {
+        "type": "array",
+        "maxItems": 30,
+        "items": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      }
+    },
+    "required": [
+      "rules",
+      "undetermined_aspects",
+      "rejected_rules"
+    ],
+    "additionalProperties": false
+  }
+}
